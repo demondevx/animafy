@@ -72,6 +72,27 @@ const webpBuffer = await animafy.timeline()
 - **Live Timeline API**: Multi-scene animations where avatars and particles keep moving across `fade`, `slideLeft`, `slideRight`, `slideUp`, `slideDown`, `zoomIn`, `zoomOut`, and `wipeRight` transitions.
 - **Upgraded Smart GIF Support**: Full backwards compatibility with `.exportGIF()` upgraded with dirty-rectangle local 256-color palettes and disposal mode `2`/`3` anti-ghosting.
 
+---
+
+## Showcase
+
+![rank-card](https://raw.githubusercontent.com/demondevx/animafy/main/assets/rank-v3.webp)
+*TrueColor Animated WebP `/rank` card with frosted glassmorphism, animated XP fill, and Discord status ring.*
+
+![profile-card](https://raw.githubusercontent.com/demondevx/animafy/main/assets/profile-v3.webp)
+*Studio `/profile` showcase card with custom banner, streaming indicator, badges, and stat boxes.*
+
+![spotify-card](https://raw.githubusercontent.com/demondevx/animafy/main/assets/spotify-v3.webp)
+*Built-in `/spotify` Now Playing card with blurred cover art and live animated equalizer bars.*
+
+![timeline-card](https://raw.githubusercontent.com/demondevx/animafy/main/assets/timeline-v3.webp)
+*Multi-scene `TimelineBuilder` animation with `slideLeft` transition and confetti particles.*
+
+![levelup-card](https://raw.githubusercontent.com/demondevx/animafy/main/assets/levelup-v3.webp)
+*Animated `/levelup` alert with rising embers, vector chevrons, and specular shimmer.*
+
+---
+
 ## Installation
 
 ```bash

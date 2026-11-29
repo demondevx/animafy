@@ -178,9 +178,11 @@ export function buildRankCard(canvas: CanvasBuilder, opts: RankCardOptions): voi
     const barH = 24;
 
     canvas.animate((frame, state) => {
-        const eased = state.ease.easeOutExpo(state.progress);
-        const curProgress = targetProgress * eased;
-        const curXp = Math.round(opts.xp * eased);
+        // Fill smoothly during first 72% of loop, then hold at full XP so viewers can read final stats cleanly
+        const fillPhase = Math.min(1, state.progress / 0.72);
+        const eased = 0.18 + 0.82 * state.ease.easeOutExpo(fillPhase);
+        const curProgress = targetProgress * (state.progress >= 0.72 ? 1 : eased);
+        const curXp = Math.round(opts.xp * (state.progress >= 0.72 ? 1 : eased));
         const pct = Math.round(curProgress * 100);
 
         frame.drawProgressBar(barX, barY, barW, barH, curProgress, {
