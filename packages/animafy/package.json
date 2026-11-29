@@ -1,6 +1,6 @@
 {
   "name": "animafy",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "TrueColor Animated WebP, GIF & Studio Canvas rendering engine for Discord bots and Node.js",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -26,11 +26,11 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "animafy-assets": "3.0.0",
-    "animafy-core": "3.0.0",
-    "animafy-decoders": "3.0.0",
-    "animafy-discord": "3.0.0",
-    "animafy-templates": "3.0.0"
+    "animafy-assets": "3.0.1",
+    "animafy-core": "3.0.1",
+    "animafy-decoders": "3.0.1",
+    "animafy-discord": "3.0.1",
+    "animafy-templates": "3.0.1"
   },
   "devDependencies": {
     "typescript": "^5.0.0"

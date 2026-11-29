@@ -14,7 +14,7 @@ import {
     type LevelUpCardOptions, type SpotifyCardOptions
 } from 'animafy-templates';
 
-export const ANIMAFY_VERSION = '3.0.0';
+export const ANIMAFY_VERSION = '3.0.1';
 
 let hasCheckedForUpdates = false;
 
