@@ -1,6 +1,6 @@
 {
   "name": "animafy-core",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -10,9 +10,9 @@
   "author": "Demondev_",
   "license": "MIT",
   "dependencies": {
-    "animafy-assets": "2.0.0",
-    "animafy-emoji": "2.0.0",
-    "animafy-text": "2.0.0",
+    "animafy-assets": "3.0.0",
+    "animafy-emoji": "3.0.0",
+    "animafy-text": "3.0.0",
     "@napi-rs/canvas": "*"
   },
   "repository": {

@@ -1,6 +1,6 @@
 {
   "name": "animafy-assets",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -10,7 +10,7 @@
   "author": "Demondev_",
   "license": "MIT",
   "dependencies": {
-    "animafy-emoji": "2.0.0"
+    "animafy-emoji": "3.0.0"
   },
   "repository": {
     "type": "git",

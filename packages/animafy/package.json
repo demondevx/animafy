@@ -1,7 +1,7 @@
 {
   "name": "animafy",
-  "version": "2.0.0",
-  "description": "High-performance Canvas + GIF rendering engine for Discord bots",
+  "version": "3.0.0",
+  "description": "TrueColor Animated WebP, GIF & Studio Canvas rendering engine for Discord bots and Node.js",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "type": "module",
@@ -11,8 +11,14 @@
   "keywords": [
     "discord",
     "canvas",
+    "webp",
+    "animated-webp",
     "gif",
+    "lottie",
     "discord-bot",
+    "rank-card",
+    "spotify-card",
+    "glassmorphism",
     "image-generation",
     "worker-threads"
   ],
@@ -20,11 +26,11 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "animafy-assets": "2.0.0",
-    "animafy-core": "2.0.0",
-    "animafy-decoders": "2.0.0",
-    "animafy-discord": "2.0.0",
-    "animafy-templates": "2.0.0"
+    "animafy-assets": "3.0.0",
+    "animafy-core": "3.0.0",
+    "animafy-decoders": "3.0.0",
+    "animafy-discord": "3.0.0",
+    "animafy-templates": "3.0.0"
   },
   "devDependencies": {
     "typescript": "^5.0.0"

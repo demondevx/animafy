@@ -1,6 +1,6 @@
 <div align="center">
-  <h1>Animafy v2.0</h1>
-  <p><strong>High-performance Canvas + GIF rendering engine for Discord bots.</strong></p>
+  <h1>Animafy v3.0</h1>
+  <p><strong>TrueColor Animated WebP, GIF & Studio Canvas Engine for Discord Bots and Node.js.</strong></p>
   
   <p>
     <a href="https://www.npmjs.com/package/animafy"><img src="https://img.shields.io/npm/v/animafy?logo=npm" alt="npm" /></a>
@@ -8,56 +8,69 @@
   </p>
 </div>
 
-Create fast, production-grade Discord canvas images & GIFs in seconds. Animafy v2.0 introduces the **Timeline API** for smooth frame transitions, built-in **Card Templates**, and native **Visual Effects** (shadows, gradients, and filters). All heavy GIF encoding is offloaded to a multi-core Worker Pool, preventing your Node.js event loop from freezing.
+Create crisp, full-resolution Discord cards, Animated WebPs, and GIFs in milliseconds. Animafy v3.0 replaces grainy 256-color GIF compromises with **24-bit TrueColor + 8-bit Alpha Animated WebP**, **Frosted Glassmorphism**, **Procedural Keyframe Motion**, **Native Skia Lottie Vector Animations**, and **6 Studio-Designed Card Templates** (`rankCard`, `welcomeCard`, `profileCard`, `leaderboardCard`, `levelUpCard`, and `spotifyCard`). Heavy encoding runs inside an isolated multi-core Worker Pool so your Node.js event loop never blocks.
 
 ```ts
 import { createAnimafy } from 'animafy';
 
 const animafy = createAnimafy();
 
-// 1. Easy Built-in Templates
+// 1. Studio Templates in TrueColor Animated WebP (16.7M colors, zero banding)
 const rankBuffer = await animafy.rankCard({
     username: user.username,
-    avatarUrl: user.displayAvatarURL({ size: 256, forceStatic: false }), // Let Discord auto-choose GIF or PNG!
+    avatarUrl: user.displayAvatarURL({ size: 256, forceStatic: false, extension: 'png' }),
     level: 42,
     xp: 8750,
     maxXp: 10000,
     rank: 12,
+    status: 'dnd',
+    tag: 'Server Booster',
     theme: 'neon',
-    animated: true // Automatically encodes as GIF if the avatar is animated!
+    animated: true // Outputs full-resolution Animated WebP (send as 'rank.webp')
 });
 
-// 2. Custom Timeline GIFs
-const gifBuffer = await animafy.timeline()
-    .setSize(800, 400)
-    .setFPS(20)
-    .addFrame(canvas => canvas.setBackground('#0D0D12').drawText('Frame 1', 100, 200, 48, 'sans-serif', '#FF3366'), 1000)
-    .transition('fade', 500)
-    .addFrame(canvas => canvas.setBackground('#16161F').drawText('Frame 2', 500, 200, 48, 'sans-serif', '#7289DA'), 1000)
-    .export();
+// 2. Procedural Keyframes, Glassmorphism, Particles & Live Timelines
+const webpBuffer = await animafy.timeline()
+    .setSize(800, 320)
+    .setFPS(30)
+    .addScene(canvas => {
+        canvas.setBackground('#09090F')
+            .drawParticles({ count: 24, style: 'sparkles' })
+            .drawGlassRect(32, 32, 736, 256, { blur: 18, radius: 22 })
+            .animate((frame, state) => {
+                const fill = state.ease.easeOutExpo(state.progress);
+                frame.drawProgressBar(80, 180, 640, 24, fill, {
+                    gradient: [
+                        { offset: 0, color: '#FF2E63' },
+                        { offset: 1, color: '#A855F7' }
+                    ],
+                    glowColor: 'rgba(255, 46, 99, 0.55)',
+                    radius: 12
+                });
+            }, 1200);
+    }, 1200)
+    .transition('slideLeft', 400, 'easeOutExpo')
+    .addScene(canvas => {
+        canvas.setBackground('#0B1020')
+            .drawText('LEVEL UP UNLOCKED', 400, 170, {
+                fontSize: 38,
+                fontWeight: 'black',
+                align: 'center',
+                gradient: { stops: [{ offset: 0, color: '#38BDF8' }, { offset: 1, color: '#818CF8' }] }
+            });
+    }, 1000)
+    .exportWebP();
 ```
 
 ## Features
 
-- **Timeline API (NEW)**: Build multi-frame GIFs with built-in crossfade transitions.
-- **Template Engine (NEW)**: Ship beautiful, production-ready rank cards, welcome banners, and leaderboards in 1 line of code.
-- **Visual Effects (NEW)**: Native support for Drop Shadows, CSS-like Filters (Blur), Linear Gradients, Opacity, and Progress Bars.
-- **Chainable Builder API**: Write declarative drawing pipelines that are easy to read and maintain.
-- **GIF Encoding**: Native GIF encoding offloaded to a multi-core Worker Thread Pool.
-- **Smart Caching**: Built-in `AssetManager` automatically deduplicates CDN fetches and buffers assets with LRU TTL limits.
-- **Rich Text Engine**: Full multi-line text segmentation, Unicode emoji integration, and text-wrapping algorithms.
-
----
-
-## Showcase
-
-![profile-card](https://raw.githubusercontent.com/demondevx/animafy/main/assets/profile.gif)
-*Animated profile cards with real-time Discord data.*
-
-![rank-card](https://raw.githubusercontent.com/demondevx/animafy/main/assets/rank.gif)
-*Generate stunning `/rank` cards with XP progress bars.*
-
----
+- **TrueColor Animated WebP Engine (v3.0)**: 16.7 million colors + smooth 8-bit alpha with macroblock dirty-rectangle sub-frames and temporal deduplication. Zero 256-color gradient banding and compact file sizes.
+- **Procedural Motion & Lottie (v3.0)**: Animate any property with `.animate((frame, state) => ...)` + 17 built-in `Easings`, `.drawParticles()`, `.drawShimmer()`, and native vector `.drawLottie()` via Skia Skottie.
+- **Frosted Glassmorphism & Discord UI (v3.0)**: Real backdrop blur (`drawGlassRect`), `fit: 'cover'` banners, Discord presence status cutouts (`online`, `idle`, `dnd`, `streaming`, `offline`), avatar decorations, and pill badges (`drawBadge`).
+- **Rich Typography Engine (v3.0)**: Font weights (`200`-`900`), emoji-aware `center`/`right` alignment, automatic `...` ellipsis truncation (`maxLines`), gradient text, strokes, and custom font registration (`registerFont`).
+- **6 Studio Card Templates**: `rankCard`, `welcomeCard`, `profileCard`, `leaderboardCard`, `levelUpCard`, and `spotifyCard` across 9 built-in themes (`neon`, `cyberpunk`, `aurora`, `ocean`, `sunset`, `emerald`, `dark`, `light`, `pastel`).
+- **Live Timeline API**: Multi-scene animations where avatars and particles keep moving across `fade`, `slideLeft`, `slideRight`, `slideUp`, `slideDown`, `zoomIn`, `zoomOut`, and `wipeRight` transitions.
+- **Upgraded Smart GIF Support**: Full backwards compatibility with `.exportGIF()` upgraded with dirty-rectangle local 256-color palettes and disposal mode `2`/`3` anti-ghosting.
 
 ## Installation
 
@@ -66,13 +79,6 @@ npm install animafy
 npm install @napi-rs/canvas # Peer dependency
 ```
 
-See the [Installation Guide](./docs/installation.md) for detailed requirements.
-
 ## Documentation
 
-- [**Installation**](./docs/installation.md) - Requirements and setup.
-- [**Quickstart**](./docs/quickstart.md) - Your first 5 minutes with Animafy.
-- [**Full Guide**](./docs/guide.md) - Comprehensive tutorial for beginners.
-- [**Components API**](./docs/components.md) - Detailed reference of all core classes.
-- [**Examples**](./docs/examples.md) - Real-world Discord.js commands (Rank cards, avatars, etc).
-- [**Troubleshooting**](./docs/troubleshooting.md) - Solutions to common bottlenecks or errors.
+Full guides and API references are available on GitHub at [github.com/demondevx/animafy](https://github.com/demondevx/animafy).

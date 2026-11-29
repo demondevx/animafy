@@ -148,3 +148,105 @@ export async function execute(interaction) {
     await interaction.editReply({ files: [attachment] });
 }
 ```
+
+
+---
+
+## 5. TrueColor Animated WebP Rank Card (v3.0 Recommended)
+
+In Animafy v3.0, `animated: true` outputs full-resolution **Animated WebP** (`rank.webp`) by default. Even if a user has a static PNG avatar, the XP bar smoothly animates with `easeOutExpo`, XP numbers count up, and ambient sparkles twinkle without 256-color GIF banding.
+
+```javascript
+import { AttachmentBuilder, SlashCommandBuilder } from 'discord.js';
+import { animafyClient } from '../services/canvasService.js';
+
+export const data = new SlashCommandBuilder()
+    .setName('rank-v3')
+    .setDescription('View your animated TrueColor rank card');
+
+export async function execute(interaction) {
+    await interaction.deferReply();
+
+    const avatarUrl = interaction.user.displayAvatarURL({
+        size: 256,
+        forceStatic: false,
+        extension: 'png'
+    });
+
+    const buffer = await animafyClient.rankCard({
+        username: interaction.user.username,
+        avatarUrl,
+        level: 42,
+        xp: 8750,
+        maxXp: 10000,
+        rank: 12,
+        status: 'dnd',
+        tag: 'VIP Member',
+        theme: 'cyberpunk',
+        animated: true
+    });
+
+    const attachment = new AttachmentBuilder(buffer, { name: 'rank.webp' });
+    await interaction.editReply({ files: [attachment] });
+}
+```
+
+## 6. Spotify / Now Playing Card (v3.0)
+
+```javascript
+import { AttachmentBuilder, SlashCommandBuilder } from 'discord.js';
+import { animafyClient } from '../services/canvasService.js';
+
+export const data = new SlashCommandBuilder()
+    .setName('nowplaying')
+    .setDescription('Render an animated Now Playing card');
+
+export async function execute(interaction) {
+    await interaction.deferReply();
+
+    const buffer = await animafyClient.spotifyCard({
+        title: 'Starboy',
+        artist: 'The Weeknd, Daft Punk',
+        album: 'Starboy (Deluxe)',
+        albumArtUrl: interaction.user.displayAvatarURL({ size: 512, extension: 'png' }),
+        elapsedMs: 134000,
+        durationMs: 230000,
+        animated: true
+    });
+
+    const attachment = new AttachmentBuilder(buffer, { name: 'spotify.webp' });
+    await interaction.editReply({ files: [attachment] });
+}
+```
+
+## 7. Custom Frosted Glassmorphism + Procedural Motion (v3.0)
+
+```javascript
+const webpBuffer = await animafyClient.canvas()
+    .setSize(800, 260)
+    .setBackground('#09090F')
+    .drawParticles({ count: 22, style: 'sparkles' })
+    .drawGlassRect(24, 24, 752, 212, {
+        blur: 18,
+        radius: 22
+    })
+    .drawText('DAILY QUEST PROGRESS', 60, 85, {
+        fontSize: 13,
+        fontWeight: 'extrabold',
+        letterSpacing: 2.5,
+        color: '#94A3B8'
+    })
+    .animate((frame, state) => {
+        const p = state.ease.easeOutExpo(state.progress);
+        frame.drawProgressBar(60, 140, 680, 26, p * 0.82, {
+            gradient: [
+                { offset: 0, color: '#00F0FF' },
+                { offset: 1, color: '#A855F7' }
+            ],
+            glowColor: 'rgba(0, 240, 255, 0.5)',
+            radius: 13
+        });
+    }, 1500)
+    .drawShimmer(60, 140, 558, 26, { radius: 13, durationMs: 1500 })
+    .exportWebP({ fps: 30, quality: 92 });
+```

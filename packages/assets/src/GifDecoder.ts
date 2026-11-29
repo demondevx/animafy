@@ -1,16 +1,19 @@
 import type { AnimatedAsset } from './AnimatedAsset.js';
 
 /**
- * Defines the contract for any GIF decoding implementation.
- * Allows swapping out the underlying decoder (e.g. omggif, a native Rust binding, etc.)
- * without modifying the core animation pipeline.
+ * Defines the contract for any animated image decoder (GIF, Animated WebP, etc.).
  */
-export interface GifDecoder {
+export interface AnimationDecoder {
     /**
      * Decodes a raw binary buffer into an AnimatedAsset.
-     *
-     * @param buffer - The binary buffer containing GIF data.
-     * @returns A parsed AnimatedAsset ready for the render pipeline.
      */
+    decode(buffer: Buffer): AnimatedAsset | Promise<AnimatedAsset>;
+}
+
+/**
+ * Defines the contract for any GIF decoding implementation.
+ * Allows swapping out the underlying decoder without modifying the core animation pipeline.
+ */
+export interface GifDecoder extends AnimationDecoder {
     decode(buffer: Buffer): AnimatedAsset;
 }

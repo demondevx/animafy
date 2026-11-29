@@ -195,3 +195,69 @@ const gifBuffer = await animafyClient.timeline()
     .export();
 ```
 The Timeline engine automatically does all the math to generate the smooth fading animation between the two completely different canvases. You just give it the key scenes, and it does the rest!
+
+
+---
+
+## 9. TrueColor Animated WebP, Glassmorphism & Procedural Motion (New in v3.0)
+
+### Why Animated WebP Instead of GIF?
+Old GIF files were invented in 1987 and can only show **256 colors at a time**. When you draw smooth color gradients or glowing shadows in a GIF, the colors get squished into blocky stripes.
+
+Animafy v3.0 uses **Animated WebP** (`.webp`) by default! Discord plays `.webp` animations automatically in chat just like GIFs, except Animated WebP supports **16.7 million colors** and smooth transparent edges at smaller file sizes.
+
+When you use `animated: true` on any template (or `.exportWebP()` on a canvas), just name your Discord attachment `.webp`:
+
+```javascript
+const buffer = await animafyClient.rankCard({
+    username: interaction.user.username,
+    avatarUrl: interaction.user.displayAvatarURL({ size: 256, forceStatic: false, extension: 'png' }),
+    level: 42,
+    xp: 8800,
+    maxXp: 10000,
+    rank: 1,
+    status: 'online', // Draws the green Discord online badge!
+    animated: true
+});
+
+const attachment = new AttachmentBuilder(buffer, { name: 'rank.webp' });
+await interaction.editReply({ files: [attachment] });
+```
+
+### Frosted Glass Panels (`drawGlassRect`)
+Want that sleek Apple / Windows 11 frosted glass look over a background image? `drawGlassRect` automatically blurs whatever you drew behind it and adds a soft glass border:
+
+```javascript
+const buffer = await animafyClient.canvas()
+    .setSize(800, 300)
+    .drawImage(bannerUrl, 0, 0, 800, 300, { fit: 'cover' }) // Fills without stretching!
+    .drawGlassRect(30, 30, 740, 240, { blur: 18, radius: 20 })
+    .drawText('Frosted Glass!', 400, 160, {
+        fontSize: 36,
+        fontWeight: 'extrabold',
+        align: 'center'
+    })
+    .exportPNG();
+```
+
+### Animating Anything with `.animate()` and Particles
+Even if a user does not have Nitro, you can make progress bars fill up smoothly or numbers count up using `.animate()` and `.drawParticles()`:
+
+```javascript
+const webp = await animafyClient.canvas()
+    .setSize(800, 250)
+    .setBackground('#09090F')
+    .drawParticles({ count: 20, style: 'sparkles' }) // Twinkling stars!
+    .animate((frame, state) => {
+        // state.progress goes smoothly from 0.0 (start) to 1.0 (end)
+        const smoothFill = state.ease.easeOutExpo(state.progress) * 0.85;
+        frame.drawProgressBar(60, 110, 680, 26, smoothFill, {
+            gradient: [
+                { offset: 0, color: '#FF2E63' },
+                { offset: 1, color: '#A855F7' }
+            ],
+            radius: 13
+        });
+    }, 1500)
+    .exportWebP();
+```

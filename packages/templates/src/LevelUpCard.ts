@@ -1,11 +1,15 @@
-import type { CanvasBuilder } from 'animafy-core';
+import type { CanvasBuilder, DiscordStatus } from 'animafy-core';
 import { resolveTheme, type ThemeColors } from './themes.js';
 
 export interface LevelUpCardOptions {
     username: string;
-    avatarUrl: string;
+    avatarUrl: string | Buffer;
     oldLevel: number;
     newLevel: number;
+    bannerUrl?: string | Buffer;
+    status?: DiscordStatus;
+    decorationUrl?: string | Buffer;
+    rewardText?: string;
     theme?: string;
     accentColor?: string;
     customColors?: Partial<ThemeColors>;
@@ -14,30 +18,196 @@ export interface LevelUpCardOptions {
 export function buildLevelUpCard(canvas: CanvasBuilder, opts: LevelUpCardOptions): void {
     const t = resolveTheme(opts.theme ?? 'neon', opts.customColors);
     const accent = opts.accentColor ?? t.accent;
+    const accent2 = t.accentSecondary;
 
-    canvas.setSize(600, 200)
-        // Background gradient
-        .drawGradient('linear', 0, 0, 600, 200, [
-            { offset: 0, color: t.background },
-            { offset: 0.5, color: t.surface },
-            { offset: 1, color: t.background },
-        ], 0)
-        // Top/bottom accent lines
-        .drawRect(0, 0, 600, 3, accent)
-        .drawRect(0, 197, 600, 3, accent)
-        // Avatar
-        .drawAvatar(opts.avatarUrl, 80, 100, 45)
-        // Avatar glow ring
-        .pushState()
-        .setShadow(0, 0, 15, accent)
-        .drawCircle(80, 100, 48, undefined, accent, 2)
-        .popState()
-        // LEVEL UP label
-        .drawText('LEVEL UP!', 160, 70, 14, 'sans-serif', accent)
-        // Username
-        .drawText(opts.username, 160, 105, 26, 'sans-serif', t.primaryText)
-        // Level transition
-        .drawText(`${opts.oldLevel}`, 160, 150, 32, 'sans-serif', t.secondaryText)
-        .drawText('→', 220, 150, 32, 'sans-serif', accent)
-        .drawText(`${opts.newLevel}`, 260, 150, 32, 'sans-serif', t.primaryText);
+    canvas.setSize(680, 220).setBackground(t.background);
+
+    if (opts.bannerUrl) {
+        canvas.drawImage(opts.bannerUrl, 0, 0, 680, 220, { fit: 'cover' });
+        canvas.drawRect(0, 0, 680, 220, 'rgba(8, 8, 16, 0.58)');
+    } else {
+        canvas.drawGradient(
+            'linear',
+            0,
+            0,
+            680,
+            220,
+            [
+                { offset: 0, color: t.background },
+                { offset: 0.5, color: t.surface },
+                { offset: 1, color: t.backgroundEnd }
+            ],
+            125
+        );
+        canvas
+            .pushState()
+            .setBlendMode('screen')
+            .drawGradient(
+                'radial',
+                420,
+                10,
+                260,
+                220,
+                [
+                    { offset: 0, color: t.accentGlow },
+                    { offset: 1, color: 'rgba(0,0,0,0)' }
+                ]
+            )
+            .popState();
+    }
+
+    canvas.drawGlassRect(16, 16, 648, 188, {
+        blur: 18,
+        tintColor: t.surfaceGlass,
+        borderColor: t.border,
+        borderWidth: 1.5,
+        radius: 20,
+        shadow: { blur: 24, offsetY: 8, color: 'rgba(0,0,0,0.45)' }
+    });
+
+    // Celebratory rising embers & sparkles
+    canvas.drawParticles({
+        x: 20,
+        y: 20,
+        width: 640,
+        height: 180,
+        count: 22,
+        style: 'embers',
+        colors: [accent, accent2, '#FDE047', '#FFFFFF'],
+        opacity: 0.65,
+        seed: 2026,
+        durationMs: 1800
+    });
+
+    // Avatar
+    canvas.drawAvatar(opts.avatarUrl, 98, 110, 56, {
+        borderGradient: [
+            { offset: 0, color: accent },
+            { offset: 1, color: accent2 }
+        ],
+        borderWidth: 4,
+        glowColor: t.accentGlow,
+        glowBlur: 22,
+        backgroundColor: t.surface,
+        status: opts.status ?? 'online',
+        statusBgColor: t.surface,
+        decorationUrl: opts.decorationUrl
+    });
+
+    // LEVEL UP! Pill Badge
+    canvas.drawBadge('LEVEL UP!', 184, 42, {
+        gradient: [
+            { offset: 0, color: accent },
+            { offset: 1, color: accent2 }
+        ],
+        textColor: '#FFFFFF',
+        fontSize: 11,
+        fontWeight: 'extrabold',
+        paddingX: 12,
+        paddingY: 5,
+        letterSpacing: 1.5,
+        shadow: { blur: 12, color: t.accentGlow }
+    });
+
+    // Username
+    canvas.drawText(opts.username, 184, 102, {
+        fontSize: 28,
+        fontWeight: 'extrabold',
+        color: t.primaryText,
+        maxWidth: 450,
+        maxLines: 1,
+        ellipsis: true
+    });
+
+    // Old Level Box
+    canvas.drawRect(184, 122, 82, 52, {
+        fillColor: 'rgba(255, 255, 255, 0.05)',
+        strokeColor: t.border,
+        strokeWidth: 1,
+        radius: 12
+    });
+    canvas.drawText(`${opts.oldLevel}`, 225, 158, {
+        fontSize: 28,
+        fontWeight: 'bold',
+        align: 'center',
+        color: t.secondaryText
+    });
+
+    // Animated Vector Double-Chevron Arrow (never relies on font arrow glyphs!)
+    canvas.animate((frame, state) => {
+        const shift = state.ease.pulse(state.progress) * 5;
+        const cx = 290 + shift;
+        const cy = 148;
+
+        frame.drawPolygon(
+            [
+                { x: cx - 8, y: cy - 10 },
+                { x: cx + 2, y: cy },
+                { x: cx - 8, y: cy + 10 }
+            ],
+            {
+                closePath: false,
+                strokeColor: t.secondaryText,
+                strokeWidth: 3,
+                lineCap: 'round',
+                lineJoin: 'round'
+            }
+        );
+
+        frame.drawPolygon(
+            [
+                { x: cx + 4, y: cy - 10 },
+                { x: cx + 14, y: cy },
+                { x: cx + 4, y: cy + 10 }
+            ],
+            {
+                closePath: false,
+                strokeColor: accent,
+                strokeWidth: 3.5,
+                lineCap: 'round',
+                lineJoin: 'round',
+                shadow: { blur: 10, color: t.accentGlow }
+            }
+        );
+    }, 1800);
+
+    // Glowing New Level Box
+    canvas.drawRect(326, 118, 96, 60, {
+        gradient: {
+            type: 'linear',
+            stops: [
+                { offset: 0, color: accent },
+                { offset: 1, color: accent2 }
+            ],
+            angle: 135
+        },
+        strokeColor: 'rgba(255, 255, 255, 0.28)',
+        strokeWidth: 1.5,
+        radius: 14,
+        shadow: { blur: 20, color: t.accentGlow }
+    });
+
+    canvas.drawText(`${opts.newLevel}`, 374, 159, {
+        fontSize: 32,
+        fontWeight: 'black',
+        align: 'center',
+        color: '#FFFFFF'
+    });
+
+    canvas.drawShimmer(326, 118, 96, 60, {
+        intensity: 0.35,
+        radius: 14,
+        durationMs: 1800
+    });
+
+    if (opts.rewardText) {
+        canvas.drawText(opts.rewardText, 444, 154, {
+            fontSize: 14,
+            fontWeight: 'semibold',
+            color: t.secondaryText,
+            maxWidth: 196,
+            maxLines: 1,
+            ellipsis: true
+        });
+    }
 }

@@ -1,42 +1,32 @@
-# Release Notes: Animafy v2.0.0
+# Release Notes: Animafy v3.0.0
 
-We are incredibly excited to release **Animafy v2.0.0**, a massive architectural overhaul that brings professional-grade graphics composition natively into your Discord bot workflows.
+**Animafy v3.0.0** is a complete visual and encoding upgrade focused on eliminating blurry GIF downscaling, 256-color gradient banding, and static card layouts.
 
-## The Visual Revolution
-While v1 successfully solved the problem of scaling animated GIF exports without crashing Node.js event loops, v2 focuses entirely on **visual fidelity** and **composition speed**. 
+## Highlights
 
-### 1. Built-in Templates
-You no longer have to manually calculate coordinate systems for standard Discord features.
-Included right out of the box in `v2.0` are:
-- `/rank` Cards
-- `/welcome` Banners
-- `/profile` Showcases
-- `/leaderboard` Rankings
-- `/levelup` Alerts
+### 1. TrueColor Animated WebP Engine (`exportWebP` & `WebpDecoder`)
+GIF is limited to 256 colors per frame, which crushes smooth gradients, drop shadows, and Discord avatars into grainy bands.
+- **24-bit TrueColor + 8-bit Alpha**: Animafy v3.0 introduces a native RFC 9649 Animated WebP muxer and demuxer (`WebpMuxer` & `WebpDecoder`) powered by Skia `libwebp` inside the multi-core Worker Pool.
+- **Dirty-Rectangle Sub-Frames & Temporal Deduplication**: Unchanged pixels across frames are skipped or merged into frame durations, keeping full `1x` resolution animations compact and fast.
+- **Upgraded `.exportGIF()`**: Existing `.exportGIF()` callers remain supported and automatically gain dirty-rectangle local palettes plus GIF89a disposal `2` and `3` anti-ghosting fixes.
 
-All templates are highly responsive, intelligently truncating oversized text, natively mapping Nitro animated avatars, and rendering in a striking neon UI aesthetic.
+### 2. Procedural Keyframes, Particles & Native Lottie Animations
+Cards now animate smoothly even when a user has a static PNG avatar:
+- **`.animate((frame, state) => ...)` + `Easings`**: Animate progress bars, counters, opacity, or coordinates using 17 built-in easing curves (`easeOutExpo`, `easeInOutCubic`, `spring`, `pulse`, etc.).
+- **`.drawParticles()` & `.drawShimmer()`**: Seamlessly looping sparkles, rising embers, falling confetti, bokeh orbs, and specular light sweeps.
+- **`.drawLottie()`**: Render vector After Effects Lottie JSON animations directly onto any canvas via Skia Skottie with zero extra npm dependencies.
+- **Live `TimelineBuilder` Transitions**: Animated scenes stay live across `fade`, `slideLeft`, `slideRight`, `slideUp`, `slideDown`, `zoomIn`, `zoomOut`, `wipeRight`, and `wipeLeft` transitions.
 
-### 2. Timeline API
-Ever wanted to build a GIF that changes scenes over time? The new `TimelineBuilder` allows you to snap multiple `CanvasBuilder` states together to form a seamless animation. Better yet, it includes built-in transition engines (like cross-`fade`), automatically computing frame interpolations between your static snapshots.
+### 3. Frosted Glassmorphism, Rich Typography & Discord UI Primitives
+- **`drawGlassRect()`**: True backdrop Gaussian blur with translucent tinting, top specular sheen, and 1px glass borders.
+- **Rich `drawText()` Options**: Font weights (`200-900`), emoji-aware `center` and `right` alignment, `letterSpacing`, `maxLines` with automatic `...` ellipsis truncation, gradient fills, strokes, and `registerFont()`.
+- **Discord Native Details**: Presence status cutout indicators (`online`, `idle`, `dnd`, `streaming`, `offline`), avatar decoration overlays (`decorationUrl`), `fit: 'cover'` banners, and auto-sized `drawBadge()` pills.
 
-### 3. Visual Effects Sandbox
-Under the hood, Animafy's `Operations` engine has been entirely rewritten to support native Canvas rendering effects. You can now declaratively build:
-- **Drop Shadows**
-- **Linear & Radial Gradients**
-- **Blur Filters**
-- **Rounded Rectangles & Progress Bars**
-- **Alpha Opacity Blending**
+### 4. 6 Studio-Redesigned Card Templates & 9 Themes
+All built-in cards (`rankCard`, `welcomeCard`, `profileCard`, `leaderboardCard`, `levelUpCard`) have been rebuilt with frosted glass layouts and procedural animations, joined by the new **`spotifyCard`** template and 5 new themes (`cyberpunk`, `aurora`, `ocean`, `sunset`, `emerald`).
 
-All of this utilizes a smart `pushState()` / `popState()` tracking engine ensuring you never accidentally bleed a glow filter onto your primary text.
-
-## Core Stability
-- **Monorepo Migration**: Animafy is now distributed as a robust monorepo, cleanly isolating `animafy-core`, `animafy-assets`, `animafy-text`, `animafy-decoders`, and `animafy-templates`. This slims down compilation and bundles significantly.
-- **Avatar Stability**: We've completely overhauled how developers should pass `displayAvatarURL`s. By avoiding manual forced extensions and relying on Discord's native `forceStatic: false`, bots are protected from HTTP 415 crashes.
-- **Worker Optimizations**: The underlying `GifWorkerPool` has been tuned to handle the new Timeline payloads efficiently.
-
-## Getting Started
-Update your package versions today:
+## Upgrade Instructions
 ```bash
 npm install animafy@latest
 ```
-Check out the [Migration Guide](./MIGRATION.md) for a seamless upgrade.
+When using `animated: true` on templates or `timeline().export()`, attach the returned buffer as `.webp` (e.g. `{ name: 'rank.webp' }`). See [MIGRATION.md](./MIGRATION.md) for details.

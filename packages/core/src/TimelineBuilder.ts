@@ -1,9 +1,23 @@
-import { createCanvas, ImageData } from '@napi-rs/canvas';
+import { createCanvas, type Canvas, type SKRSContext2D } from '@napi-rs/canvas';
 import type { AssetManager } from 'animafy-assets';
+import { AnimationRenderer } from './AnimationRenderer.js';
 import { CanvasBuilder } from './CanvasBuilder.js';
+import { Easings, type EasingName } from './Easings.js';
 import type { GifWorkerPool } from './GifWorkerPool.js';
+import type { FrameAnimationContext } from './Operations.js';
 
-interface FrameEntry {
+export type TransitionEffect =
+    | 'fade'
+    | 'slideLeft'
+    | 'slideRight'
+    | 'slideUp'
+    | 'slideDown'
+    | 'zoomIn'
+    | 'zoomOut'
+    | 'wipeRight'
+    | 'wipeLeft';
+
+interface SceneEntry {
     type: 'frame';
     callback: (canvas: CanvasBuilder) => void;
     durationMs: number;
@@ -11,16 +25,31 @@ interface FrameEntry {
 
 interface TransitionEntry {
     type: 'transition';
-    effect: 'fade';
+    effect: TransitionEffect;
     durationMs: number;
+    easing: EasingName;
 }
 
-type TimelineEntry = FrameEntry | TransitionEntry;
+type TimelineEntry = SceneEntry | TransitionEntry;
+
+interface PreparedScene {
+    builder: CanvasBuilder;
+    canvas: Canvas;
+    renderer: AnimationRenderer;
+    isDynamic: boolean;
+    durationMs: number;
+    staticSnapshot?: ArrayBuffer;
+}
+
+export interface TimelineExportOptions {
+    format?: 'webp' | 'gif';
+    quality?: number;
+}
 
 export class TimelineBuilder {
-    private width = 400;
-    private height = 200;
-    private fps = 20;
+    private width = 800;
+    private height = 400;
+    private fps = 30;
     private loopCount = 0;
     private readonly entries: TimelineEntry[] = [];
 
@@ -36,7 +65,7 @@ export class TimelineBuilder {
     }
 
     public setFPS(fps: number): this {
-        this.fps = Math.max(1, Math.min(50, fps));
+        this.fps = Math.max(1, Math.min(60, fps));
         return this;
     }
 
@@ -50,71 +79,134 @@ export class TimelineBuilder {
         return this;
     }
 
-    /** Inserts a fade transition between the previous frame and the next frame. */
-    public transition(effect: 'fade', durationMs: number): this {
+    /** Alias for addFrame: adds a live animated or static scene to the timeline. */
+    public addScene(callback: (canvas: CanvasBuilder) => void, durationMs: number): this {
+        return this.addFrame(callback, durationMs);
+    }
+
+    /** Inserts an eased visual transition between the previous scene and the next scene. */
+    public transition(
+        effect: TransitionEffect = 'fade',
+        durationMs: number = 450,
+        easing: EasingName = 'easeInOutCubic'
+    ): this {
         if (this.entries.length === 0 || this.entries[this.entries.length - 1].type !== 'frame') {
-            throw new Error('transition() must be called after addFrame()');
+            throw new Error('transition() must be called after addFrame() / addScene()');
         }
-        this.entries.push({ type: 'transition', effect, durationMs });
+        this.entries.push({ type: 'transition', effect, durationMs, easing });
         return this;
     }
 
-    public async export(): Promise<Buffer> {
+    public async exportWebP(quality?: number): Promise<Buffer> {
+        return this.export({ format: 'webp', quality });
+    }
+
+    public async exportGIF(quality?: number): Promise<Buffer> {
+        return this.export({ format: 'gif', quality });
+    }
+
+    public async export(options?: TimelineExportOptions): Promise<Buffer> {
         if (!this.workerPool) {
-            throw new Error('Worker pool is required for timeline GIF export');
+            throw new Error('Worker pool is required for timeline export');
         }
 
-        const delayMs = Math.round(1000 / this.fps);
-        const session = await this.workerPool.acquire(this.width, this.height, false);
+        const format = options?.format ?? 'webp';
+        const delayMs = Math.max(16, Math.round(1000 / this.fps));
+        const session = await this.workerPool.acquire(this.width, this.height, false, {
+            format,
+            quality: options?.quality,
+            repeat: this.loopCount
+        });
 
         try {
-            const snapshots = await this.renderSnapshots();
+            const scenes = await this.prepareScenes();
+            const compCanvas = createCanvas(this.width, this.height);
+            const compCtx = compCanvas.getContext('2d');
+            compCtx.imageSmoothingEnabled = true;
+            compCtx.imageSmoothingQuality = 'high';
 
-            let snapshotIndex = 0;
+            // Track continuous local elapsed time per scene so live avatars don't jump at transition start
+            const sceneElapsedMs = scenes.map(() => 0);
+
+            let sceneIndex = 0;
             for (let i = 0; i < this.entries.length; i++) {
                 const entry = this.entries[i];
 
                 if (entry.type === 'frame') {
-                    const snapshot = snapshots[snapshotIndex];
-                    const frameCount = Math.max(1, Math.round(entry.durationMs / delayMs));
+                    const scene = scenes[sceneIndex];
+                    if (!scene) continue;
 
-                    for (let f = 0; f < frameCount; f++) {
+                    if (!scene.isDynamic && scene.staticSnapshot) {
+                        const holdMs = Math.max(delayMs, entry.durationMs);
                         await session.addFrame(
-                            snapshot,
-                            this.width, this.height, delayMs
+                            scene.staticSnapshot.slice(0),
+                            this.width,
+                            this.height,
+                            holdMs,
+                            true
                         );
-                    }
-                    snapshotIndex++;
+                        sceneElapsedMs[sceneIndex] += holdMs;
+                    } else {
+                        const frameCount = Math.max(1, Math.round(entry.durationMs / delayMs));
+                        for (let f = 0; f < frameCount; f++) {
+                            const localTime = sceneElapsedMs[sceneIndex];
+                            const progress = frameCount > 1 ? f / (frameCount - 1) : 1;
+                            this.renderSceneAt(scene, localTime, progress, f, frameCount);
 
+                            const imgData = scene.canvas.getContext('2d').getImageData(0, 0, this.width, this.height);
+                            await session.addFrame(
+                                imgData.data.buffer as ArrayBuffer,
+                                this.width,
+                                this.height,
+                                delayMs,
+                                true
+                            );
+                            sceneElapsedMs[sceneIndex] += delayMs;
+                            await new Promise(resolve => setImmediate(resolve));
+                        }
+                    }
+
+                    sceneIndex++;
                 } else if (entry.type === 'transition') {
-                    const fromSnapshot = snapshots[snapshotIndex - 1];
-                    const toSnapshot = snapshots[snapshotIndex];
-                    if (!fromSnapshot || !toSnapshot) continue;
+                    const fromIdx = sceneIndex - 1;
+                    const toIdx = sceneIndex;
+                    const fromScene = scenes[fromIdx];
+                    const toScene = scenes[toIdx];
+                    if (!fromScene || !toScene) continue;
 
                     const transitionFrames = Math.max(2, Math.round(entry.durationMs / delayMs));
-                    const blendCanvas = createCanvas(this.width, this.height);
-                    const blendCtx = blendCanvas.getContext('2d');
-
-                    const fromImageData = new ImageData(
-                        new Uint8ClampedArray(fromSnapshot),
-                        this.width, this.height
-                    );
-                    const toImageData = new ImageData(
-                        new Uint8ClampedArray(toSnapshot),
-                        this.width, this.height
-                    );
+                    const easeFn = Easings[entry.easing] ?? Easings.easeInOutCubic;
 
                     for (let f = 0; f < transitionFrames; f++) {
-                        const alpha = f / (transitionFrames - 1);
-                        const blended = this.blendFrames(fromImageData, toImageData, alpha);
+                        const rawAlpha = f / (transitionFrames - 1);
+                        const easedT = Easings.clamp01(easeFn(rawAlpha));
 
-                        blendCtx.putImageData(blended, 0, 0);
-                        const outData = blendCtx.getImageData(0, 0, this.width, this.height);
+                        if (fromScene.isDynamic) {
+                            this.renderSceneAt(fromScene, sceneElapsedMs[fromIdx], 1, f, transitionFrames);
+                            sceneElapsedMs[fromIdx] += delayMs;
+                        }
+                        if (toScene.isDynamic) {
+                            this.renderSceneAt(toScene, sceneElapsedMs[toIdx], 0, f, transitionFrames);
+                            sceneElapsedMs[toIdx] += delayMs;
+                        }
 
+                        this.compositeTransition(
+                            compCtx,
+                            fromScene.canvas,
+                            toScene.canvas,
+                            entry.effect,
+                            easedT
+                        );
+
+                        const outData = compCtx.getImageData(0, 0, this.width, this.height);
                         await session.addFrame(
                             outData.data.buffer as ArrayBuffer,
-                            this.width, this.height, delayMs
+                            this.width,
+                            this.height,
+                            delayMs,
+                            true
                         );
+                        await new Promise(resolve => setImmediate(resolve));
                     }
                 }
             }
@@ -125,11 +217,8 @@ export class TimelineBuilder {
         }
     }
 
-    /** Renders each frame callback into a raw RGBA pixel buffer. */
-    private async renderSnapshots(): Promise<ArrayBuffer[]> {
-        const snapshots: ArrayBuffer[] = [];
-        const renderCanvas = createCanvas(this.width, this.height);
-        const renderCtx = renderCanvas.getContext('2d');
+    private async prepareScenes(): Promise<PreparedScene[]> {
+        const scenes: PreparedScene[] = [];
 
         for (const entry of this.entries) {
             if (entry.type !== 'frame') continue;
@@ -138,39 +227,161 @@ export class TimelineBuilder {
             builder.setSize(this.width, this.height);
             entry.callback(builder);
 
-            // Render the builder's operations onto our canvas
-            renderCtx.clearRect(0, 0, this.width, this.height);
-            const bg = builder.getBackgroundColor();
-            if (bg) {
-                renderCtx.fillStyle = bg;
-                renderCtx.fillRect(0, 0, this.width, this.height);
+            const sceneCanvas = createCanvas(this.width, this.height);
+            const renderer = new AnimationRenderer(sceneCanvas, this.assetManager);
+            const ops = builder.getOperations();
+            await renderer.loadAssets(ops);
+
+            const isDynamic = renderer.hasAnyAnimatedOperations(ops);
+            renderer.renderStatic(ops, builder.getBackgroundColor());
+
+            let staticSnapshot: ArrayBuffer | undefined;
+            if (!isDynamic) {
+                const ctx = sceneCanvas.getContext('2d');
+                staticSnapshot = ctx.getImageData(0, 0, this.width, this.height).data.buffer.slice(0) as ArrayBuffer;
             }
 
-            // Use the AnimationRenderer to handle operations properly
-            const { AnimationRenderer } = await import('./AnimationRenderer.js');
-            const renderer = new AnimationRenderer(renderCanvas, this.assetManager);
-            await renderer.loadAssets([...builder.getOperations()]);
-            renderer.renderStatic([...builder.getOperations()], bg);
-
-            const imageData = renderCtx.getImageData(0, 0, this.width, this.height);
-            snapshots.push(imageData.data.buffer.slice(0) as ArrayBuffer);
+            scenes.push({
+                builder,
+                canvas: sceneCanvas,
+                renderer,
+                isDynamic,
+                durationMs: entry.durationMs,
+                staticSnapshot
+            });
         }
 
-        return snapshots;
+        return scenes;
     }
 
-    /** Alpha-blends two RGBA frames for fade transitions. */
-    private blendFrames(from: ImageData, to: ImageData, alpha: number): ImageData {
-        const result = new Uint8ClampedArray(from.data.length);
-        const invAlpha = 1 - alpha;
+    private renderSceneAt(
+        scene: PreparedScene,
+        timeMs: number,
+        progress: number,
+        frameIndex: number,
+        totalFrames: number
+    ): void {
+        const state: FrameAnimationContext = {
+            progress,
+            timeMs,
+            frameIndex,
+            totalFrames,
+            durationMs: scene.durationMs,
+            width: this.width,
+            height: this.height,
+            ease: Easings
+        };
+        scene.renderer.renderFrameAt(
+            scene.builder.getOperations(),
+            scene.builder.getBackgroundColor(),
+            state,
+            false
+        );
+    }
 
-        for (let i = 0; i < from.data.length; i += 4) {
-            result[i] = Math.round(from.data[i] * invAlpha + to.data[i] * alpha);
-            result[i + 1] = Math.round(from.data[i + 1] * invAlpha + to.data[i + 1] * alpha);
-            result[i + 2] = Math.round(from.data[i + 2] * invAlpha + to.data[i + 2] * alpha);
-            result[i + 3] = Math.round(from.data[i + 3] * invAlpha + to.data[i + 3] * alpha);
+    private compositeTransition(
+        ctx: SKRSContext2D,
+        fromCanvas: Canvas,
+        toCanvas: Canvas,
+        effect: TransitionEffect,
+        t: number
+    ): void {
+        const w = this.width;
+        const h = this.height;
+        ctx.clearRect(0, 0, w, h);
+
+        switch (effect) {
+            case 'slideLeft': {
+                const offset = Math.round(w * t);
+                ctx.drawImage(fromCanvas, -offset, 0, w, h);
+                ctx.drawImage(toCanvas, w - offset, 0, w, h);
+                break;
+            }
+            case 'slideRight': {
+                const offset = Math.round(w * t);
+                ctx.drawImage(fromCanvas, offset, 0, w, h);
+                ctx.drawImage(toCanvas, -w + offset, 0, w, h);
+                break;
+            }
+            case 'slideUp': {
+                const offset = Math.round(h * t);
+                ctx.drawImage(fromCanvas, 0, -offset, w, h);
+                ctx.drawImage(toCanvas, 0, h - offset, w, h);
+                break;
+            }
+            case 'slideDown': {
+                const offset = Math.round(h * t);
+                ctx.drawImage(fromCanvas, 0, offset, w, h);
+                ctx.drawImage(toCanvas, 0, -h + offset, w, h);
+                break;
+            }
+            case 'zoomIn': {
+                ctx.save();
+                const s1 = 1 + 0.35 * t;
+                ctx.globalAlpha = 1 - t;
+                ctx.translate(w / 2, h / 2);
+                ctx.scale(s1, s1);
+                ctx.drawImage(fromCanvas, -w / 2, -h / 2, w, h);
+                ctx.restore();
+
+                ctx.save();
+                const s2 = 0.75 + 0.25 * t;
+                ctx.globalAlpha = t;
+                ctx.translate(w / 2, h / 2);
+                ctx.scale(s2, s2);
+                ctx.drawImage(toCanvas, -w / 2, -h / 2, w, h);
+                ctx.restore();
+                break;
+            }
+            case 'zoomOut': {
+                ctx.save();
+                const s1 = 1 - 0.25 * t;
+                ctx.globalAlpha = 1 - t;
+                ctx.translate(w / 2, h / 2);
+                ctx.scale(s1, s1);
+                ctx.drawImage(fromCanvas, -w / 2, -h / 2, w, h);
+                ctx.restore();
+
+                ctx.save();
+                const s2 = 1.25 - 0.25 * t;
+                ctx.globalAlpha = t;
+                ctx.translate(w / 2, h / 2);
+                ctx.scale(s2, s2);
+                ctx.drawImage(toCanvas, -w / 2, -h / 2, w, h);
+                ctx.restore();
+                break;
+            }
+            case 'wipeRight': {
+                ctx.drawImage(fromCanvas, 0, 0, w, h);
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(0, 0, w * t, h);
+                ctx.clip();
+                ctx.drawImage(toCanvas, 0, 0, w, h);
+                ctx.restore();
+                break;
+            }
+            case 'wipeLeft': {
+                ctx.drawImage(fromCanvas, 0, 0, w, h);
+                ctx.save();
+                const wipeW = w * t;
+                ctx.beginPath();
+                ctx.rect(w - wipeW, 0, wipeW, h);
+                ctx.clip();
+                ctx.drawImage(toCanvas, 0, 0, w, h);
+                ctx.restore();
+                break;
+            }
+            case 'fade':
+            default: {
+                ctx.save();
+                ctx.globalAlpha = 1 - t;
+                ctx.drawImage(fromCanvas, 0, 0, w, h);
+                ctx.globalAlpha = t;
+                ctx.drawImage(toCanvas, 0, 0, w, h);
+                ctx.restore();
+                break;
+            }
         }
-
-        return new ImageData(result, from.width, from.height);
     }
 }

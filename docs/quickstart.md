@@ -67,3 +67,24 @@ export async function execute(interaction) {
 4. **`fastMode: true`** instructed the engine to drop the framerate to 15 FPS and scale down the resolution during encoding, allowing the GIF to export in milliseconds rather than seconds.
 
 Next, read the [Full Guide](./guide.md) to understand how to fully leverage the rendering pipeline!
+
+
+---
+
+## v3.0 Upgrade Tip: Use `.exportWebP()` for 16.7M Colors
+
+Starting in v3.0, replace `.exportGIF({ fastMode: true })` with `.exportWebP()` and send the file as `greeting.webp`! Discord plays `.webp` animations inline just like GIFs, with full 24-bit TrueColor, smooth transparent borders, and zero 256-color banding:
+
+```javascript
+const buffer = await animafyClient.canvas()
+    .setSize(600, 250)
+    .setBackground('#09090F')
+    .drawGlassRect(16, 16, 568, 218, { blur: 16, radius: 20 })
+    .drawAvatar(avatarUrl, 100, 125, 58, { status: 'online', borderColor: '#00F0FF', borderWidth: 3 })
+    .drawText(`Hello, ${user.username}! 👋`, 190, 115, { fontSize: 32, fontWeight: 'extrabold' })
+    .drawText('Welcome to our Discord server.', 190, 155, { fontSize: 18, color: '#94A3B8' })
+    .exportWebP({ fps: 30, quality: 92 });
+
+const attachment = new AttachmentBuilder(buffer, { name: 'greeting.webp' });
+await interaction.editReply({ files: [attachment] });
+```

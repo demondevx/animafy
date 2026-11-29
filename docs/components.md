@@ -89,3 +89,46 @@ const url = user.displayAvatarURL({ size: 256, forceStatic: false, extension: 'p
 // ❌ INCORRECT: Forces GIF even if the user has a static avatar
 const url = user.displayAvatarURL({ size: 256, extension: isAnimated ? 'gif' : 'png' });
 ```
+
+
+---
+
+## v3.0 Additions: Animated WebP, Glassmorphism, Rich Typography & Motion
+
+### New `AnimafyClient` Methods
+- **`client.spotifyCard(options)`**: Renders a blurred-cover music player card with animated equalizer bars, scrubber bar, and timestamps.
+- **`client.registerFont(source, familyAlias?)`**: Registers a `.ttf`, `.otf`, or `.woff2` font from a file path or `Buffer`.
+- **`client.hasFont(familyName)`**: Returns `true` if a font family is registered.
+- **`client.loadFontsFromDir(dirPath)`**: Bulk-registers all fonts inside a directory.
+- **`client.destroy()`**: Gracefully terminates background worker threads and clears caches.
+
+### New `CanvasBuilder` Export Methods
+- **`exportWebP(options?)`**: Encodes a full-resolution 24-bit TrueColor + 8-bit Alpha Animated WebP using dirty-rectangle sub-frames and temporal deduplication (`quality`: `1-100`, default `92`; `100` = lossless `VP8L`).
+- **`exportStaticWebP(quality?)`**: Encodes a single-frame TrueColor WebP.
+- **`export(format, options?)`**: Unified export helper accepting `'webp' | 'gif' | 'png'`.
+
+### Rich `drawText(text, x, y, options)` Overload
+Pass a `TextOptions` object as the 4th parameter:
+- `fontSize`, `fontFamily`, `fontWeight` (`'normal' | 'medium' | 'semibold' | 'bold' | 'extrabold' | 'black'` or `100-900`), `fontStyle` (`'normal' | 'italic'`)
+- `align` (`'left' | 'center' | 'right'`), `baseline`, `letterSpacing`, `lineHeight`
+- `maxWidth`, `maxLines`, `ellipsis` (truncates overflowing usernames/bios cleanly with `...`)
+- `color`, `gradient` (`{ stops, angle }`), `strokeColor`, `strokeWidth`, `shadow`
+
+### Glassmorphism, Banners, Avatars & Badges
+- **`drawGlassRect(x, y, width, height, options?)`**: Blurs underlying canvas pixels (`blur`), applies a translucent tint (`tintColor`), top specular sheen (`highlight`), and 1px glass border (`borderColor`).
+- **`drawImage(urlOrBuffer, x, y, width, height, options?)`**: Supports `fit: 'cover' | 'contain' | 'fill'`, rounded `radius`, `opacity`, `borderColor`, and `shadow`.
+- **`drawAvatar(urlOrBuffer, x, y, radius, options?)`**: Supports `borderColor`, `borderGradient`, `glowColor`, Discord `status` (`'online' | 'idle' | 'dnd' | 'streaming' | 'offline'`), and `decorationUrl`.
+- **`drawBadge(text, x, y, options?)`**: Auto-sized pill badge with inline emoji support, gradients, borders, and alignment.
+- **`drawPolygon(points, options?)`**: Custom vector path/chevron drawing with fills, gradients, strokes, and shadows.
+- **`setBlendMode(mode)`**: Sets Canvas2D composite blend mode (`'screen'`, `'overlay'`, `'multiply'`, `'soft-light'`, etc.).
+
+### Procedural Motion & Native Lottie
+- **`animate((frame, state) => { ... }, durationMs?)`**: Evaluates per-frame drawing operations using `state.progress` (`0..1`), `state.timeMs`, and `state.ease` (`Easings.easeOutExpo`, `easeInOutCubic`, `spring`, `pulse`, etc.). On static PNG exports, evaluates at `progress = 1.0`.
+- **`drawParticles(options?)`**: Deterministic, seamlessly looping particle systems (`style: 'sparkles' | 'embers' | 'confetti' | 'orbs'`).
+- **`drawShimmer(x, y, width, height, options?)`**: Diagonal specular light sweep across cards, badges, or progress bars.
+- **`drawLottie(source, x, y, width, height, options?)`**: Renders After Effects Lottie animations (JSON object, JSON string, `Buffer`, file path, or URL) natively via Skia Skottie.
+
+### Upgraded `TimelineBuilder`
+- **`addScene(callback, durationMs)`**: Live animated scenes (animated avatars, particles, keyframes, and Lottie keep playing continuously during scenes and transitions).
+- **`transition(effect, durationMs?, easing?)`**: Supports `'fade'`, `'slideLeft'`, `'slideRight'`, `'slideUp'`, `'slideDown'`, `'zoomIn'`, `'zoomOut'`, `'wipeRight'`, and `'wipeLeft'`.
+- **`exportWebP(quality?)`** / **`exportGIF(quality?)`**: Exports the timeline in Animated WebP (default) or GIF.

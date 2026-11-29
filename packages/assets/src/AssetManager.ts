@@ -1,19 +1,41 @@
-import { loadImage, type Image } from '@napi-rs/canvas';
-import { EmojiFetcher } from 'animafy-emoji';
-import type { AssetItem } from './AssetCache.js';
+import { loadImage } from '@napi-rs/canvas';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
+import type { AssetItem, CacheOptions } from './AssetCache.js';
 import { AssetCache } from './AssetCache.js';
-import type { GifDecoder } from './GifDecoder.js';
+import type { AnimationDecoder, GifDecoder } from './GifDecoder.js';
 
 export class AssetManager {
     private readonly cache: AssetCache;
+    private readonly inFlight = new Map<string, Promise<AssetItem>>();
+    private readonly memoryBuffers = new Map<string, Buffer>();
     private gifDecoder: GifDecoder | null = null;
+    private webpDecoder: AnimationDecoder | null = null;
 
-    constructor(cacheOptions?: import('./AssetCache.js').CacheOptions) {
+    constructor(cacheOptions?: CacheOptions) {
         this.cache = new AssetCache(cacheOptions);
     }
 
     public setGifDecoder(decoder: GifDecoder): void {
         this.gifDecoder = decoder;
+    }
+
+    public setWebpDecoder(decoder: AnimationDecoder): void {
+        this.webpDecoder = decoder;
+    }
+
+    /**
+     * Registers an in-memory Buffer under a deterministic content-addressed key
+     * so synchronous drawing pipelines can reference it via string URL/key.
+     */
+    public registerBuffer(buffer: Buffer): string {
+        const hash = crypto.createHash('sha1').update(buffer).digest('hex');
+        const key = `memory:${hash}`;
+        if (!this.cache.has(key) && !this.memoryBuffers.has(key)) {
+            this.memoryBuffers.set(key, buffer);
+        }
+        return key;
     }
 
     /**
@@ -24,53 +46,119 @@ export class AssetManager {
         return this.cache.get(source);
     }
 
-    private async fetchBuffer(url: string): Promise<Buffer> {
-        const res = await fetch(url, {
-            headers: {
-                'User-Agent': 'Animafy/1.0 (+https://github.com/animafy)'
-            }
-        });
-        if (!res.ok) {
-            throw new Error(`Failed to fetch asset from ${url}: ${res.statusText}`);
-        }
-        const arrayBuffer = await res.arrayBuffer();
-        return Buffer.from(arrayBuffer);
+    public clear(): void {
+        this.cache.clear();
+        this.memoryBuffers.clear();
     }
 
-    /**
-     * Resolves an image or animation. Automatically detects the format via magic numbers.
-     * Caches the decoded asset to prevent duplicate network requests and decoding overhead.
-     */
-    public async resolve(source: string | Buffer): Promise<AssetItem> {
-        if (typeof source === 'string') {
-            const cached = this.cache.get(source);
-            if (cached) return cached;
+    private async fetchBuffer(source: string): Promise<Buffer> {
+        if (source.startsWith('memory:')) {
+            const buf = this.memoryBuffers.get(source);
+            if (!buf) {
+                throw new Error(`Memory buffer not found for key ${source}`);
+            }
+            return buf;
         }
 
-        const buffer = typeof source === 'string' ? await this.fetchBuffer(source) : source;
+        if (source.startsWith('data:')) {
+            const commaIdx = source.indexOf(',');
+            if (commaIdx === -1) {
+                throw new Error('Malformed data URI');
+            }
+            const meta = source.slice(0, commaIdx);
+            const payload = source.slice(commaIdx + 1);
+            return meta.includes(';base64')
+                ? Buffer.from(payload, 'base64')
+                : Buffer.from(decodeURIComponent(payload), 'utf8');
+        }
 
-        // Auto-detect GIF magic number (GIF87a or GIF89a)
-        const isGif = buffer.length > 3 && 
+        if (source.startsWith('file://')) {
+            return readFile(fileURLToPath(source));
+        }
+
+        if (/^https?:\/\//i.test(source)) {
+            const res = await fetch(source, {
+                headers: {
+                    'User-Agent': 'Animafy/3.0 (+https://github.com/demondevx/animafy)'
+                }
+            });
+            if (!res.ok) {
+                throw new Error(`Failed to fetch asset from ${source}: ${res.statusText}`);
+            }
+            const arrayBuffer = await res.arrayBuffer();
+            return Buffer.from(arrayBuffer);
+        }
+
+        // Local filesystem path
+        return readFile(source);
+    }
+
+    public static isGifBuffer(buffer: Buffer): boolean {
+        return buffer.length > 6 &&
             buffer[0] === 0x47 && // G
             buffer[1] === 0x49 && // I
             buffer[2] === 0x46;   // F
+    }
 
-        let asset: AssetItem;
+    public static isAnimatedWebpBuffer(buffer: Buffer): boolean {
+        if (buffer.length < 30) return false;
+        // 'RIFF' .... 'WEBP' 'VP8X'
+        const isRiffWebp =
+            buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
+            buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50 &&
+            buffer[12] === 0x56 && buffer[13] === 0x50 && buffer[14] === 0x38 && buffer[15] === 0x58;
+        if (!isRiffWebp) return false;
 
-        if (isGif) {
+        // VP8X flags byte is at offset 20; bit 1 (0x02) indicates Animation
+        return (buffer[20] & 0x02) !== 0;
+    }
+
+    private async decodeBuffer(buffer: Buffer): Promise<AssetItem> {
+        if (AssetManager.isGifBuffer(buffer)) {
             if (!this.gifDecoder) {
                 throw new Error('GIF detected but no GifDecoder is registered in AssetManager.');
             }
-            asset = this.gifDecoder.decode(buffer);
-        } else {
-            // @napi-rs/canvas loadImage supports PNG, JPEG, WEBP natively
-            asset = await loadImage(buffer);
+            return this.gifDecoder.decode(buffer);
         }
 
-        if (typeof source === 'string') {
-            this.cache.set(source, asset);
+        if (AssetManager.isAnimatedWebpBuffer(buffer) && this.webpDecoder) {
+            return await this.webpDecoder.decode(buffer);
         }
 
-        return asset;
+        // @napi-rs/canvas loadImage supports PNG, JPEG, static WEBP, and SVG natively
+        return loadImage(buffer);
+    }
+
+    /**
+     * Resolves an image or animation. Automatically detects GIF, Animated WebP, PNG, JPEG, or SVG.
+     * Deduplicates concurrent fetches and caches decoded assets.
+     */
+    public async resolve(source: string | Buffer): Promise<AssetItem> {
+        if (Buffer.isBuffer(source)) {
+            return this.decodeBuffer(source);
+        }
+
+        const cached = this.cache.get(source);
+        if (cached) return cached;
+
+        const pending = this.inFlight.get(source);
+        if (pending) return pending;
+
+        const promise = (async () => {
+            try {
+                const buffer = await this.fetchBuffer(source);
+                const asset = await this.decodeBuffer(buffer);
+                this.cache.set(source, asset);
+                if (source.startsWith('memory:')) {
+                    this.memoryBuffers.delete(source);
+                }
+                return asset;
+            } finally {
+                this.inFlight.delete(source);
+            }
+        })();
+
+        this.inFlight.set(source, promise);
+        return promise;
     }
 }

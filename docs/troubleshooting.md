@@ -33,3 +33,13 @@ Animafy Worker Threads are detached properly (`unref`), but if you are running t
 ### RAM usage feels high
 Rendering graphic sequences requires holding pixel buffers in memory.
 **Solution:** Animafy actively purges memory, but V8 Garbage Collection happens on its own schedule. If you are doing manual load testing in a tight loop, you will see memory rise before it plummets. This is normal. If you need stricter limits, reduce the cache size: `createAnimafy({ cache: { maxSize: 50 } })`.
+
+
+### My v3.0 animated template doesn't animate in Discord when named `.png`
+In v3.0, `animated: true` outputs an **Animated WebP** buffer by default. Make sure you set your Discord `AttachmentBuilder` filename to end in `.webp` (for example `{ name: 'rank.webp' }`) so Discord's client plays the animation inline.
+
+### Note on Custom Discord Emojis in v3.0
+In v3.0, `drawText` natively parses and renders both Unicode emojis (via `jdecked/twemoji` CDN with automatic offline OS Color Emoji fallback) and custom Discord emojis (`<:name:id>` and animated `<a:name:id>`).
+
+### Disabling Automatic Update Warnings
+Starting in v3.0, `createAnimafy()` performs a lightweight background check against npm on startup and logs a console warning if a newer version is available. You can disable this by passing `createAnimafy({ checkUpdates: false })`.

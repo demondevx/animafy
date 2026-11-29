@@ -41,3 +41,8 @@ If you encounter errors when installing `@napi-rs/canvas`:
 
 3. **Memory Limits in Docker:**
    Canvas rendering is memory intensive. Ensure your Docker container is allocated at least `512MB` of RAM to prevent OOM (Out Of Memory) kills during high-traffic spikes.
+
+
+## v3.0 Built-in Capabilities (Zero Extra Packages Required)
+- **Animated WebP Muxing & Decoding**: Built directly on `@napi-rs/canvas` `libwebp`. No external `ffmpeg` or `imagemagick` installation is required.
+- **Lottie Vector Rendering**: Powered natively by `@napi-rs/canvas` Skia Skottie (`LottieAnimation`). No headless browser or Puppeteer required.

@@ -3,17 +3,24 @@ import { parse } from 'twemoji-parser';
 
 export class EmojiFetcher {
     /**
-     * Resolves a Unicode emoji string to its standard Twemoji image URL.
-     * Uses twemoji-parser to guarantee accurate mapping of complex ZWJ sequences.
+     * Resolves a Unicode emoji string to its active jsDelivr Twemoji SVG URL.
+     * Replaces the retired twemoji.maxcdn.com host with jdecked/twemoji CDN.
      */
     public static getTwemojiUrl(unicodeEmoji: string): string | null {
         try {
-            const entities = parse(unicodeEmoji);
+            const entities = parse(unicodeEmoji, {
+                assetType: 'svg',
+                buildUrl: (codepoints: string, assetType: string) =>
+                    `https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/${assetType}/${codepoints}.${assetType}`
+            });
             if (entities.length > 0) {
-                return entities[0].url;
+                return entities[0].url.replace(
+                    'https://twemoji.maxcdn.com/v/latest/',
+                    'https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/'
+                );
             }
         } catch {
-            // Ignore parse failures; some custom unicode characters may not map.
+            // Ignore parse failures; fallback OS emoji font will render instead.
         }
         return null;
     }
