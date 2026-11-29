@@ -74,6 +74,19 @@ const webpBuffer = await animafy.timeline()
 
 ---
 
+## Why Animafy vs Canvacord / `node-canvas`?
+
+| Capability | **Animafy v3** | Canvacord | Raw `node-canvas` |
+| :--- | :--- | :--- | :--- |
+| **Installation** | Prebuilt Rust `@napi-rs/canvas` (zero `node-gyp` / Python / Cairo errors) | Often depends on native Cairo or static builders | Requires C++ compiler, Python & Cairo libs |
+| **Animated Output** | **24-bit TrueColor Animated WebP (16.7M colors)** + Smart GIF | Static PNG only | Manual frame loop + external encoder |
+| **Event Loop Safety** | **Multi-core Worker Thread Pool** (never blocks Discord heartbeat) | Runs on main thread | Runs on main thread |
+| **Animated Discord Avatars** | Native GIF & Animated WebP decoding out of the box | Static frame only | Manual GIF frame extraction required |
+| **Motion & Vectors** | Procedural `.animate()` easings, particles, timelines & **Skia Lottie** | None | None |
+| **UI Effects & Templates** | Frosted glass (`drawGlassRect`), 6 animated cards, 9 themes | Basic static templates | Manual coordinate math |
+
+---
+
 ## Showcase
 
 ![rank-card](https://raw.githubusercontent.com/demondevx/animafy/main/assets/rank-v3.webp)
