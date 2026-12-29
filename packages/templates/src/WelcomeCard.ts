@@ -1,5 +1,13 @@
 import type { CanvasBuilder, DiscordStatus } from 'animafy-core';
-import { resolveTheme, type ThemeColors } from './themes.js';
+import {
+    LABEL_TEXT_STYLE,
+    STUDIO_TEXT_STYLE,
+    createConicRingPath,
+    createCrestPath,
+    resolveTheme,
+    type TemplateColorSpace,
+    type ThemeColors
+} from './themes.js';
 
 export interface WelcomeCardOptions {
     username: string;
@@ -13,6 +21,8 @@ export interface WelcomeCardOptions {
     theme?: string;
     accentColor?: string;
     customColors?: Partial<ThemeColors>;
+    /** Optional output color space ('srgb' | 'display-p3'). */
+    colorSpace?: TemplateColorSpace;
 }
 
 export function buildWelcomeCard(canvas: CanvasBuilder, opts: WelcomeCardOptions): void {
@@ -21,6 +31,9 @@ export function buildWelcomeCard(canvas: CanvasBuilder, opts: WelcomeCardOptions
     const accent2 = t.accentSecondary;
 
     canvas.setSize(1024, 450).setBackground(t.background);
+    if (opts.colorSpace) {
+        canvas.setColorSpace(opts.colorSpace);
+    }
 
     if (opts.bannerUrl) {
         canvas.drawImage(opts.bannerUrl, 0, 0, 1024, 450, { fit: 'cover' });
@@ -80,6 +93,39 @@ export function buildWelcomeCard(canvas: CanvasBuilder, opts: WelcomeCardOptions
         durationMs: 2000
     });
 
+    // Corner geometric crests and conic orbital ring around avatar
+    canvas.drawPath(createCrestPath(88, 68, 7), {
+        fillColor: accent,
+        opacity: 0.48
+    });
+    canvas.drawPath(createCrestPath(936, 68, 7), {
+        fillColor: accent2,
+        opacity: 0.48
+    });
+
+    canvas.drawPath(createConicRingPath(512, 152, 92, 95), {
+        gradient: {
+            type: 'conic',
+            stops: [
+                { offset: 0, color: accent },
+                { offset: 0.5, color: accent2 },
+                { offset: 1, color: accent }
+            ],
+            centerX: 512,
+            centerY: 152,
+            startAngle: -Math.PI / 2
+        },
+        opacity: 0.35
+    });
+
+    canvas
+        .pushState()
+        .setOpacity(0.45)
+        .drawCircle(512, 152, 104, undefined, t.border, 1.2, {
+            lineDash: [5, 8]
+        })
+        .popState();
+
     // Breathing halo behind avatar
     canvas.animate((frame, state) => {
         const pulse = state.ease.pulse(state.progress);
@@ -108,6 +154,7 @@ export function buildWelcomeCard(canvas: CanvasBuilder, opts: WelcomeCardOptions
 
     // Tracked uppercase WELCOME label (true center-aligned!)
     canvas.drawText((opts.subtitle ?? 'WELCOME TO THE SERVER').toUpperCase(), 512, 266, {
+        ...LABEL_TEXT_STYLE,
         fontSize: 13,
         fontWeight: 'extrabold',
         align: 'center',
@@ -117,6 +164,7 @@ export function buildWelcomeCard(canvas: CanvasBuilder, opts: WelcomeCardOptions
 
     // Centered ExtraBold Username
     canvas.drawText(opts.username, 512, 314, {
+        ...STUDIO_TEXT_STYLE,
         fontSize: 40,
         fontWeight: 'extrabold',
         align: 'center',
@@ -129,6 +177,7 @@ export function buildWelcomeCard(canvas: CanvasBuilder, opts: WelcomeCardOptions
 
     // Server Name with gradient text fill
     canvas.drawText(opts.serverName, 512, 352, {
+        ...STUDIO_TEXT_STYLE,
         fontSize: 20,
         fontWeight: 'bold',
         align: 'center',

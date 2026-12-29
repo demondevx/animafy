@@ -1,53 +1,89 @@
-import { AssetManager } from 'animafy-assets';
-import { OmggifDecoder } from 'animafy-decoders';
-import { CanvasBuilder } from 'animafy-core';
+import { createCanvas } from '@napi-rs/canvas';
+import * as path from 'path';
+import { fileURLToPath } from 'url';
+import { clearSkiaCache, createAnimafy } from 'animafy';
 
-async function runBenchmark() {
-    console.log('--- Animafy Benchmark ---');
-    const assetManager = new AssetManager({
-        maxSize: 100,
-        ttl: 60000
-    });
-    assetManager.setGifDecoder(new OmggifDecoder());
-
-    const avatarUrl = 'https://github.githubassets.com/images/spinners/octocat-spinner-128.gif';
-
-    async function runSingleRender() {
-        const builder = new CanvasBuilder(assetManager)
-            .setSize(800, 400)
-            .setBackground('#1E1F22')
-            .drawAvatar(avatarUrl, 50, 50, 100)
-            .drawText('Spamming commands! 😂', 200, 100, 40, 'sans-serif', '#ffffff');
-        
-        return await builder.exportGIF(); 
-    }
-
-    // 1. Cold boot
-    console.log('\n[1] Cold Run...');
-    let start = performance.now();
-    await runSingleRender();
-    console.log(`Cold Run: ${Math.round(performance.now() - start)}ms`);
-    
-    let mem = process.memoryUsage();
-    console.log(`Heap Used: ${Math.round(mem.heapUsed / 1024 / 1024)} MB`);
-
-    // 2. Cached Run
-    console.log('\n[2] Cached Run...');
-    start = performance.now();
-    await runSingleRender();
-    console.log(`Cached Run: ${Math.round(performance.now() - start)}ms`);
-
-    mem = process.memoryUsage();
-    console.log(`Heap Used: ${Math.round(mem.heapUsed / 1024 / 1024)} MB`);
-
-    // 3. Spam Simulation
-    console.log('\n[3] Spam Simulation (10 concurrent renders)...');
-    start = performance.now();
-    await Promise.all(Array.from({ length: 10 }).map(() => runSingleRender()));
-    console.log(`10 Renders: ${Math.round(performance.now() - start)}ms`);
-
-    mem = process.memoryUsage();
-    console.log(`Heap Used: ${Math.round(mem.heapUsed / 1024 / 1024)} MB`);
+function isMainModule(): boolean {
+    const entry = process.argv[1];
+    if (!entry) return false;
+    return path.resolve(fileURLToPath(import.meta.url)) === path.resolve(entry);
 }
 
-runBenchmark().catch(console.error);
+function createBenchmarkAvatar(): Buffer {
+    const canvas = createCanvas(128, 128);
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, 128, 128);
+    grad.addColorStop(0, '#6366F1');
+    grad.addColorStop(1, '#EC4899');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+    return canvas.encodeSync('png');
+}
+
+export async function runBenchmark(): Promise<void> {
+    console.log('--- Animafy v3.1.0 Benchmark ---');
+    const client = createAnimafy({ checkUpdates: false });
+    const avatarBuffer = createBenchmarkAvatar();
+
+    async function renderCard(format: 'webp' | 'gif'): Promise<Buffer> {
+        return client.rankCard({
+            username: 'benchmark_user',
+            avatarUrl: avatarBuffer,
+            level: 25,
+            xp: 6400,
+            maxXp: 10000,
+            rank: 4,
+            theme: 'cyberpunk',
+            animated: true,
+            format,
+            renderOptions: {
+                fps: 24,
+                duration: 1000,
+            },
+        });
+    }
+
+    try {
+        // 1. Cold boot (Animated WebP)
+        console.log('\n[1] Cold Run (Animated WebP)...');
+        let start = performance.now();
+        const webpCold = await renderCard('webp');
+        console.log(`Cold WebP: ${Math.round(performance.now() - start)}ms (${webpCold.length} bytes)`);
+
+        let mem = process.memoryUsage();
+        console.log(`Heap Used: ${Math.round(mem.heapUsed / 1024 / 1024)} MB`);
+
+        // 2. Cached Run (Animated WebP)
+        console.log('\n[2] Cached Run (Animated WebP)...');
+        start = performance.now();
+        await renderCard('webp');
+        console.log(`Cached WebP: ${Math.round(performance.now() - start)}ms`);
+
+        // 3. Cached Run (Smart GIF)
+        console.log('\n[3] Cached Run (Smart GIF)...');
+        start = performance.now();
+        const gifCached = await renderCard('gif');
+        console.log(`Cached GIF: ${Math.round(performance.now() - start)}ms (${gifCached.length} bytes)`);
+
+        // 4. Concurrent burst (10 WebP renders)
+        console.log('\n[4] Concurrent Burst (10 Animated WebP renders)...');
+        start = performance.now();
+        await Promise.all(Array.from({ length: 10 }).map(() => renderCard('webp')));
+        console.log(`10 Renders: ${Math.round(performance.now() - start)}ms`);
+
+        mem = process.memoryUsage();
+        console.log(`Heap Used before cache clear: ${Math.round(mem.heapUsed / 1024 / 1024)} MB`);
+
+        client.clearCache();
+        clearSkiaCache();
+    } finally {
+        await client.destroy();
+    }
+}
+
+if (isMainModule()) {
+    runBenchmark().catch((err) => {
+        console.error(err);
+        process.exitCode = 1;
+    });
+}

@@ -1,5 +1,12 @@
 import type { CanvasBuilder } from 'animafy-core';
-import { resolveTheme, type ThemeColors } from './themes.js';
+import {
+    LABEL_TEXT_STYLE,
+    STUDIO_TEXT_STYLE,
+    createCrestPath,
+    resolveTheme,
+    type TemplateColorSpace,
+    type ThemeColors
+} from './themes.js';
 
 export interface LeaderboardEntry {
     username: string;
@@ -17,6 +24,8 @@ export interface LeaderboardCardOptions {
     theme?: string;
     accentColor?: string;
     customColors?: Partial<ThemeColors>;
+    /** Optional output color space ('srgb' | 'display-p3'). */
+    colorSpace?: TemplateColorSpace;
 }
 
 export function buildLeaderboardCard(canvas: CanvasBuilder, opts: LeaderboardCardOptions): void {
@@ -33,6 +42,9 @@ export function buildLeaderboardCard(canvas: CanvasBuilder, opts: LeaderboardCar
     const totalHeight = headerHeight + entries.length * (rowHeight + rowGap) + paddingBottom;
 
     canvas.setSize(width, totalHeight).setBackground(t.background);
+    if (opts.colorSpace) {
+        canvas.setColorSpace(opts.colorSpace);
+    }
 
     if (opts.bannerUrl) {
         canvas.drawImage(opts.bannerUrl, 0, 0, width, totalHeight, { fit: 'cover' });
@@ -50,20 +62,40 @@ export function buildLeaderboardCard(canvas: CanvasBuilder, opts: LeaderboardCar
             ],
             145
         );
+        canvas.drawRect(width - 280, 0, 280, headerHeight, {
+            gradient: {
+                type: 'conic',
+                stops: [
+                    { offset: 0, color: accent },
+                    { offset: 0.45, color: accent2 },
+                    { offset: 1, color: 'rgba(0,0,0,0)' }
+                ],
+                centerX: width - 90,
+                centerY: 28,
+                startAngle: 0.25
+            },
+            opacity: 0.14
+        });
     }
 
     // Header title + accent pill
     canvas.drawText(opts.title ?? 'Leaderboard', 32, 52, {
+        ...STUDIO_TEXT_STYLE,
         fontSize: 30,
         fontWeight: 'extrabold',
         color: t.primaryText
     });
 
     canvas.drawText((opts.subtitle ?? `TOP ${entries.length} PLAYERS`).toUpperCase(), 32, 76, {
+        ...LABEL_TEXT_STYLE,
         fontSize: 12,
         fontWeight: 'bold',
         letterSpacing: 1.8,
         color: t.secondaryText
+    });
+
+    canvas.drawLine(32, 86, width - 32, 86, t.border, 1, 'round', {
+        lineDash: [4, 6]
     });
 
     canvas.drawBadge('LIVE STANDINGS', width - 32, 34, {
@@ -102,6 +134,8 @@ export function buildLeaderboardCard(canvas: CanvasBuilder, opts: LeaderboardCar
             radius: 9
         });
         canvas.drawText(`#${i + 1}`, 60, y + 36, {
+            ...STUDIO_TEXT_STYLE,
+            fontFeatureSettings: '"tnum" 1',
             fontSize: 15,
             fontWeight: 'extrabold',
             align: 'center',
@@ -117,6 +151,7 @@ export function buildLeaderboardCard(canvas: CanvasBuilder, opts: LeaderboardCar
 
         // Username
         canvas.drawText(entry.username, 148, y + 37, {
+            ...STUDIO_TEXT_STYLE,
             fontSize: 18,
             fontWeight: 'bold',
             color: t.primaryText,
@@ -125,12 +160,21 @@ export function buildLeaderboardCard(canvas: CanvasBuilder, opts: LeaderboardCar
             ellipsis: true
         });
 
-        // Right-aligned score
-        canvas.drawText(entry.score, width - 44, y + 37, {
+        // Right-aligned score and podium crest
+        canvas.drawText(entry.score, width - 48, y + 37, {
+            ...STUDIO_TEXT_STYLE,
+            fontFeatureSettings: '"tnum" 1',
             fontSize: 18,
             fontWeight: 'extrabold',
             align: 'right',
             color: isTop3 ? medalColor : accent
         });
+
+        if (isTop3) {
+            canvas.drawPath(createCrestPath(width - 34, y + rowHeight / 2, 4.5), {
+                fillColor: medalColor,
+                opacity: 0.78
+            });
+        }
     });
 }

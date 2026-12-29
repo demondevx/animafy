@@ -1,22 +1,24 @@
 {
   "name": "animafy-examples",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc -b"
   },
-  "author": "Demondev_",
+  "author": "demondev_",
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^26.1.0"
   },
   "dependencies": {
-    "animafy-assets": "3.0.1",
-    "animafy-decoders": "3.0.1",
-    "animafy-core": "3.0.1",
-    "animafy-discord": "3.0.1"
+    "animafy": "3.1.0",
+    "animafy-assets": "3.1.0",
+    "animafy-decoders": "3.1.0",
+    "animafy-core": "3.1.0",
+    "animafy-discord": "3.1.0",
+    "animafy-templates": "3.1.0"
   },
   "private": true,
   "repository": {

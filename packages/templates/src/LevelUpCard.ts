@@ -1,5 +1,12 @@
 import type { CanvasBuilder, DiscordStatus } from 'animafy-core';
-import { resolveTheme, type ThemeColors } from './themes.js';
+import {
+    STUDIO_TEXT_STYLE,
+    createConicRingPath,
+    createCrestPath,
+    resolveTheme,
+    type TemplateColorSpace,
+    type ThemeColors
+} from './themes.js';
 
 export interface LevelUpCardOptions {
     username: string;
@@ -13,6 +20,8 @@ export interface LevelUpCardOptions {
     theme?: string;
     accentColor?: string;
     customColors?: Partial<ThemeColors>;
+    /** Optional output color space ('srgb' | 'display-p3'). */
+    colorSpace?: TemplateColorSpace;
 }
 
 export function buildLevelUpCard(canvas: CanvasBuilder, opts: LevelUpCardOptions): void {
@@ -21,6 +30,9 @@ export function buildLevelUpCard(canvas: CanvasBuilder, opts: LevelUpCardOptions
     const accent2 = t.accentSecondary;
 
     canvas.setSize(680, 220).setBackground(t.background);
+    if (opts.colorSpace) {
+        canvas.setColorSpace(opts.colorSpace);
+    }
 
     if (opts.bannerUrl) {
         canvas.drawImage(opts.bannerUrl, 0, 0, 680, 220, { fit: 'cover' });
@@ -79,6 +91,35 @@ export function buildLevelUpCard(canvas: CanvasBuilder, opts: LevelUpCardOptions
         durationMs: 1800
     });
 
+    // Corner geometric crest and conic avatar halo
+    canvas.drawPath(createCrestPath(636, 44, 7), {
+        fillColor: accent,
+        opacity: 0.52
+    });
+
+    canvas.drawPath(createConicRingPath(98, 110, 62, 65), {
+        gradient: {
+            type: 'conic',
+            stops: [
+                { offset: 0, color: accent },
+                { offset: 0.5, color: accent2 },
+                { offset: 1, color: accent }
+            ],
+            centerX: 98,
+            centerY: 110,
+            startAngle: -Math.PI / 3
+        },
+        opacity: 0.42
+    });
+
+    canvas
+        .pushState()
+        .setOpacity(0.45)
+        .drawCircle(98, 110, 72, undefined, t.border, 1.2, {
+            lineDash: [4, 6]
+        })
+        .popState();
+
     // Avatar
     canvas.drawAvatar(opts.avatarUrl, 98, 110, 56, {
         borderGradient: [
@@ -111,6 +152,7 @@ export function buildLevelUpCard(canvas: CanvasBuilder, opts: LevelUpCardOptions
 
     // Username
     canvas.drawText(opts.username, 184, 102, {
+        ...STUDIO_TEXT_STYLE,
         fontSize: 28,
         fontWeight: 'extrabold',
         color: t.primaryText,
@@ -127,6 +169,8 @@ export function buildLevelUpCard(canvas: CanvasBuilder, opts: LevelUpCardOptions
         radius: 12
     });
     canvas.drawText(`${opts.oldLevel}`, 225, 158, {
+        ...STUDIO_TEXT_STYLE,
+        fontFeatureSettings: '"tnum" 1',
         fontSize: 28,
         fontWeight: 'bold',
         align: 'center',
@@ -188,6 +232,8 @@ export function buildLevelUpCard(canvas: CanvasBuilder, opts: LevelUpCardOptions
     });
 
     canvas.drawText(`${opts.newLevel}`, 374, 159, {
+        ...STUDIO_TEXT_STYLE,
+        fontFeatureSettings: '"tnum" 1',
         fontSize: 32,
         fontWeight: 'black',
         align: 'center',
@@ -202,6 +248,7 @@ export function buildLevelUpCard(canvas: CanvasBuilder, opts: LevelUpCardOptions
 
     if (opts.rewardText) {
         canvas.drawText(opts.rewardText, 444, 154, {
+            ...STUDIO_TEXT_STYLE,
             fontSize: 14,
             fontWeight: 'semibold',
             color: t.secondaryText,

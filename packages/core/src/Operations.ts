@@ -1,3 +1,13 @@
+import type {
+    Canvas,
+    DOMMatrix2DInit,
+    Image,
+    ImageData,
+    ImageSmoothingQuality,
+    Path2D,
+    SKRSContext2D,
+    SvgCanvas,
+} from '@napi-rs/canvas';
 import type { Easings } from './Easings.js';
 import type { FontWeightValue } from './Fonts.js';
 import type { CanvasBuilder } from './CanvasBuilder.js';
@@ -14,6 +24,11 @@ export type DrawOperation =
     | DrawCircleOperation
     | DrawLineOperation
     | DrawProgressBarOperation
+    | DrawPathOperation
+    | ClipPathOperation
+    | DrawCurveOperation
+    | DrawCustomOperation
+    | DrawPatternOperation
     | AnimateOperation
     | DrawParticlesOperation
     | DrawShimmerOperation
@@ -25,7 +40,18 @@ export type DrawOperation =
     | SetShadowOperation
     | SetOpacityOperation
     | ClearFilterOperation
-    | ClearShadowOperation;
+    | ClearShadowOperation
+    | TranslateOperation
+    | RotateOperation
+    | ScaleOperation
+    | TransformOperation
+    | SetTransformOperation
+    | ResetTransformOperation
+    | SetLineDashOperation
+    | SetAntialiasOperation
+    | AnnotateLinkUrlOperation
+    | AnnotateNamedDestinationOperation
+    | AnnotateLinkToDestinationOperation;
 
 export interface BaseOperation {
     type: string;
@@ -62,6 +88,24 @@ export interface ShadowStyle {
     color: string;
 }
 
+export type PatternSource = string | Buffer | Canvas | SvgCanvas | ImageData | Image;
+
+export type PatternRepeat = 'repeat' | 'repeat-x' | 'repeat-y' | 'no-repeat';
+
+export interface PatternFillOptions {
+    source: PatternSource;
+    repeat?: PatternRepeat;
+    transform?: Partial<DOMMatrix2DInit>;
+}
+
+export interface PatternOptions {
+    repeat?: PatternRepeat;
+    transform?: Partial<DOMMatrix2DInit>;
+    radius?: CornerRadius;
+    opacity?: number;
+    shadow?: ShadowStyle;
+}
+
 export interface AvatarOptions {
     shape?: 'circle' | 'rounded';
     roundedRadius?: number;
@@ -95,6 +139,36 @@ export interface DrawAvatarOperation extends BaseOperation {
     decorationUrl?: string;
 }
 
+export type TextDirectionValue = 'inherit' | 'ltr' | 'rtl';
+
+export type FontVariantCapsValue =
+    | 'normal'
+    | 'small-caps'
+    | 'all-small-caps'
+    | 'petite-caps'
+    | 'all-petite-caps'
+    | 'unicase'
+    | 'titling-caps';
+
+export type FontKerningValue = 'auto' | 'none' | 'normal';
+
+export type FontStretchValue =
+    | 'normal'
+    | 'ultra-condensed'
+    | 'extra-condensed'
+    | 'condensed'
+    | 'semi-condensed'
+    | 'semi-expanded'
+    | 'expanded'
+    | 'extra-expanded'
+    | 'ultra-expanded';
+
+export type TextRenderingValue =
+    | 'auto'
+    | 'optimizeSpeed'
+    | 'optimizeLegibility'
+    | 'geometricPrecision';
+
 export interface TextOptions {
     fontSize?: number;
     fontFamily?: string;
@@ -115,6 +189,15 @@ export interface TextOptions {
     strokeColor?: string;
     strokeWidth?: number;
     shadow?: ShadowStyle;
+    fontVariationSettings?: string;
+    fontFeatureSettings?: string;
+    direction?: TextDirectionValue;
+    fontVariantCaps?: FontVariantCapsValue;
+    fontKerning?: FontKerningValue;
+    fontStretch?: FontStretchValue;
+    wordSpacing?: number | string;
+    textRendering?: TextRenderingValue;
+    lang?: string;
 }
 
 export interface DrawTextOperation extends BaseOperation {
@@ -141,6 +224,15 @@ export interface DrawTextOperation extends BaseOperation {
     strokeColor?: string;
     strokeWidth?: number;
     shadow?: ShadowStyle;
+    fontVariationSettings?: string;
+    fontFeatureSettings?: string;
+    direction?: TextDirectionValue;
+    fontVariantCaps?: FontVariantCapsValue;
+    fontKerning?: FontKerningValue;
+    fontStretch?: FontStretchValue;
+    wordSpacing?: number | string;
+    textRendering?: TextRenderingValue;
+    lang?: string;
 }
 
 export interface ImageOptions {
@@ -150,6 +242,8 @@ export interface ImageOptions {
     borderColor?: string;
     borderWidth?: number;
     shadow?: ShadowStyle;
+    imageSmoothingEnabled?: boolean;
+    imageSmoothingQuality?: ImageSmoothingQuality;
 }
 
 export interface DrawImageOperation extends BaseOperation {
@@ -165,18 +259,28 @@ export interface DrawImageOperation extends BaseOperation {
     borderColor?: string;
     borderWidth?: number;
     shadow?: ShadowStyle;
+    imageSmoothingEnabled?: boolean;
+    imageSmoothingQuality?: ImageSmoothingQuality;
+}
+
+export interface RectGradientOptions {
+    type?: 'linear' | 'radial' | 'conic';
+    stops: GradientStop[];
+    angle?: number;
+    startAngle?: number;
+    centerX?: number;
+    centerY?: number;
 }
 
 export interface RectOptions {
     fillColor?: string;
-    gradient?: {
-        type?: 'linear' | 'radial';
-        stops: GradientStop[];
-        angle?: number;
-    };
+    gradient?: RectGradientOptions;
+    pattern?: PatternFillOptions;
     radius?: CornerRadius;
     strokeColor?: string;
     strokeWidth?: number;
+    lineDash?: number[];
+    lineDashOffset?: number;
     shadow?: ShadowStyle;
     opacity?: number;
 }
@@ -188,14 +292,13 @@ export interface DrawRectOperation extends BaseOperation {
     width: number;
     height: number;
     color: string;
-    gradient?: {
-        type?: 'linear' | 'radial';
-        stops: GradientStop[];
-        angle?: number;
-    };
+    gradient?: RectGradientOptions;
+    pattern?: PatternFillOptions;
     radius?: CornerRadius;
     strokeColor?: string;
     strokeWidth?: number;
+    lineDash?: number[];
+    lineDashOffset?: number;
     shadow?: ShadowStyle;
     opacity?: number;
 }
@@ -258,6 +361,8 @@ export interface PolygonOptions {
     closePath?: boolean;
     lineCap?: 'butt' | 'round' | 'square';
     lineJoin?: 'miter' | 'round' | 'bevel';
+    lineDash?: number[];
+    lineDashOffset?: number;
     shadow?: ShadowStyle;
 }
 
@@ -269,13 +374,16 @@ export interface DrawPolygonOperation extends BaseOperation {
 
 export interface DrawGradientOperation extends BaseOperation {
     type: 'gradient';
-    gradientType: 'linear' | 'radial';
+    gradientType: 'linear' | 'radial' | 'conic';
     x: number;
     y: number;
     width: number;
     height: number;
     stops: GradientStop[];
     angle?: number;
+    startAngle?: number;
+    centerX?: number;
+    centerY?: number;
     radius?: CornerRadius;
 }
 
@@ -287,6 +395,8 @@ export interface DrawCircleOperation extends BaseOperation {
     fillColor?: string;
     strokeColor?: string;
     strokeWidth?: number;
+    lineDash?: number[];
+    lineDashOffset?: number;
 }
 
 export interface DrawLineOperation extends BaseOperation {
@@ -298,6 +408,8 @@ export interface DrawLineOperation extends BaseOperation {
     color: string;
     lineWidth: number;
     lineCap?: 'butt' | 'round' | 'square';
+    lineDash?: number[];
+    lineDashOffset?: number;
 }
 
 export interface ProgressBarOptions {
@@ -328,6 +440,85 @@ export interface DrawProgressBarOperation extends BaseOperation {
     glowBlur?: number;
     gloss?: boolean;
     radius?: number;
+}
+
+export interface PathDrawOptions {
+    fillColor?: string;
+    gradient?: RectGradientOptions;
+    pattern?: PatternFillOptions;
+    fillRule?: 'nonzero' | 'evenodd';
+    strokeColor?: string;
+    strokeWidth?: number;
+    lineCap?: 'butt' | 'round' | 'square';
+    lineJoin?: 'miter' | 'round' | 'bevel';
+    miterLimit?: number;
+    lineDash?: number[];
+    lineDashOffset?: number;
+    opacity?: number;
+    shadow?: ShadowStyle;
+}
+
+export interface DrawPathOperation extends BaseOperation {
+    type: 'path';
+    path: Path2D | string;
+    options: PathDrawOptions;
+}
+
+export interface ClipPathOperation extends BaseOperation {
+    type: 'clipPath';
+    path: Path2D | string;
+    fillRule?: 'nonzero' | 'evenodd';
+}
+
+export type CurveSegment =
+    | { type: 'moveTo'; x: number; y: number }
+    | { type: 'lineTo'; x: number; y: number }
+    | { type: 'bezierCurveTo'; cp1x: number; cp1y: number; cp2x: number; cp2y: number; x: number; y: number }
+    | { type: 'quadraticCurveTo'; cpx: number; cpy: number; x: number; y: number }
+    | { type: 'arcTo'; x1: number; y1: number; x2: number; y2: number; radius: number }
+    | {
+        type: 'ellipse';
+        x: number;
+        y: number;
+        radiusX: number;
+        radiusY: number;
+        rotation?: number;
+        startAngle?: number;
+        endAngle?: number;
+        anticlockwise?: boolean;
+    }
+    | {
+        type: 'arc';
+        x: number;
+        y: number;
+        radius: number;
+        startAngle: number;
+        endAngle: number;
+        anticlockwise?: boolean;
+    }
+    | { type: 'rect'; x: number; y: number; width: number; height: number }
+    | { type: 'roundRect'; x: number; y: number; width: number; height: number; radius?: CornerRadius }
+    | { type: 'closePath' };
+
+export interface DrawCurveOperation extends BaseOperation {
+    type: 'curve';
+    segments: CurveSegment[];
+    options: PathDrawOptions;
+}
+
+export interface DrawCustomOperation extends BaseOperation {
+    type: 'custom';
+    callback: (ctx: SKRSContext2D, width: number, height: number) => void;
+}
+
+export interface DrawPatternOperation extends BaseOperation {
+    type: 'pattern';
+    source: PatternSource;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    options: PatternOptions;
 }
 
 export interface FrameAnimationContext {
@@ -402,6 +593,8 @@ export interface LottieOptions {
     staticProgress?: number;
     opacity?: number;
     shadow?: ShadowStyle;
+    /** Base path for resolving external images or fonts referenced by the Lottie JSON. */
+    resourcePath?: string;
 }
 
 export interface DrawLottieOperation extends BaseOperation {
@@ -452,4 +645,83 @@ export interface ClearFilterOperation extends BaseOperation {
 
 export interface ClearShadowOperation extends BaseOperation {
     type: 'clearShadow';
+}
+
+export interface TranslateOperation extends BaseOperation {
+    type: 'translate';
+    x: number;
+    y: number;
+}
+
+export interface RotateOperation extends BaseOperation {
+    type: 'rotate';
+    angleRad: number;
+}
+
+export interface ScaleOperation extends BaseOperation {
+    type: 'scale';
+    x: number;
+    y: number;
+}
+
+export interface TransformOperation extends BaseOperation {
+    type: 'transform';
+    a: number;
+    b: number;
+    c: number;
+    d: number;
+    e: number;
+    f: number;
+}
+
+export interface SetTransformOperation extends BaseOperation {
+    type: 'setTransform';
+    matrixOrA: number | Partial<DOMMatrix2DInit>;
+    b?: number;
+    c?: number;
+    d?: number;
+    e?: number;
+    f?: number;
+}
+
+export interface ResetTransformOperation extends BaseOperation {
+    type: 'resetTransform';
+}
+
+export interface SetLineDashOperation extends BaseOperation {
+    type: 'setLineDash';
+    segments: number[];
+    offset?: number;
+}
+
+export type AntialiasMode = 'default' | 'none' | 'gray' | 'subpixel';
+
+export interface SetAntialiasOperation extends BaseOperation {
+    type: 'setAntialias';
+    mode: AntialiasMode;
+}
+
+export interface AnnotateLinkUrlOperation extends BaseOperation {
+    type: 'annotateLinkUrl';
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    url: string;
+}
+
+export interface AnnotateNamedDestinationOperation extends BaseOperation {
+    type: 'annotateNamedDestination';
+    x: number;
+    y: number;
+    name: string;
+}
+
+export interface AnnotateLinkToDestinationOperation extends BaseOperation {
+    type: 'annotateLinkToDestination';
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    name: string;
 }

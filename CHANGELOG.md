@@ -2,6 +2,40 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.1.0] - 2026-12-29
+
+### Added
+- **Upgraded to `@napi-rs/canvas@^1.2.1`**: Unlocks Skia PathKit, Blink variable font shaping, Display-P3 color spaces, AVIF, multi-page PDF annotations, SVG text-to-path export, and native `antialias` control.
+- **New Output Formats (`Exporters.ts`)**:
+  - Multi-page vector PDF builder (`PdfDocumentBuilder`, `client.pdf()`, `CanvasBuilder.exportPDF()`) with `PDFMetadata`, `pdfa` support, `annotateLinkUrl()`, `annotateNamedDestination()`, and `annotateLinkToDestination()`.
+  - Vector SVG export (`CanvasBuilder.exportSVG()`, `SvgExportFlag`, `convertSVGTextToPath()`).
+  - AVIF, JPEG, and tuned PNG encoding (`exportAVIF()`, `exportJPEG()`, `exportPNG()` with `PngFilter` and `ChromaSubsampling`), plus `exportStream()`, `exportDataURL()`, and `exportBlob()`.
+  - Optional `@napi-rs/webcodecs` peer dependency for MP4 and WebM video export (`exportMP4()`, `exportWebM()`, `exportVideo()`, `TimelineBuilder.exportMP4()` / `exportWebM()`, `isWebCodecsAvailable()`, `loadWebCodecs()`, and `WebCodecsNotInstalledError`).
+- **Path2D CSG, Conic Gradients & Repeating Patterns (`Vector.ts`)**:
+  - Re-exported `Path2D`, `PathOp`, `FillType`, `StrokeCap`, `StrokeJoin`, `DOMMatrix`, `DOMPoint`, `DOMRect` and added non-mutating helpers (`combinePaths`, `trimPath`, `dashPath`, `roundPath`, `simplifyPath`, `asWindingPath`, `strokePath`, `transformPath`).
+  - Added `CanvasBuilder.drawPath()`, `clipPath()`, `drawCurve()`, `drawCustom()`, `drawPattern()` (with `DOMMatrix` transforms), and `drawGradient('conic', ...)`.
+- **2D Transforms, Pixel Art & Display-P3**:
+  - Added `translate()`, `rotate()`, `scale()`, `transform()`, `setTransform()`, `resetTransform()`, `setLineDash()`, `setAntialias('default' | 'none' | 'gray' | 'subpixel')`, and `setColorSpace('srgb' | 'display-p3')`.
+  - Added `imageSmoothingEnabled` and `imageSmoothingQuality` options on `drawImage()`.
+- **Variable Fonts, Blink Shaper & `GlobalFonts` Lifecycle (`Fonts.ts`)**:
+  - Added `fontVariationSettings`, `fontFeatureSettings`, `direction`, `fontVariantCaps`, `fontKerning`, `fontStretch`, `wordSpacing`, `textRendering`, and `lang` across text measurement and rendering.
+  - Added `registerFontKey()`, `setFontAlias()`, `removeFont()`, `removeFonts()`, `removeAllFonts()`, `getFontVariationAxes()`, `hasFontVariations()`, `setTextRenderer()`, and `getTextRenderer()`.
+- **Cache Management & Examples**:
+  - Added `clearSkiaCache()`, `clearAllCache()`, `client.clearCache()`, and `LottieOptions.resourcePath`.
+  - Added optional `colorSpace` and v3.1.0 typography/vector accents across studio card templates, plus the `packages/examples/src/v31-capabilities.ts` showcase.
+
+### Changed
+- Replaced `getImageData()` frame readbacks in `AnimationRenderer` and `TimelineBuilder` with `canvas.data()` and single-pass unpremultiplication (`extractStraightRgbaFrame`) for faster encoding with accurate semi-transparent alpha.
+- Switched internal canvas-to-canvas blits in `AnimationRenderer` and `TimelineBuilder` to `ctx.drawCanvas()` for Skia display-list reuse.
+- Updated Lottie loading and rendering to use `LottieAnimation.loadFromFile()`, `{ resourcePath }`, and direct `animation.render(ctx, rect)` when opacity/shadow isolation is not needed, with clean vector fallbacks for PDF/SVG targets.
+- Updated package metadata and maintainer attribution to `demondev_` across all workspace packages.
+
+### Fixed
+- Fixed `WebpMuxer.finish()` emitting a 1-frame `ANIM` container when `frames.length === 1`; single-frame exports now produce a standard non-animated WebP.
+- Fixed `createAnimafy({ checkUpdates })` forwarding `checkUpdates` into `AnimafyClient` so `checkUpdates: false` suppresses update checks.
+- Fixed `GifEncoder.dispose()` and `clearAllCache()` cleanup in `GifWorker` across `init`, `finish`, `dispose`, and error paths, as well as `AnimafyClient.destroy()`.
+- Fixed per-frame state isolation and `computeStaticPrefixCount()` tracking for 2D transforms, `clipPath`, `setLineDash`, and `setAntialias`.
+
 ## [3.0.0] - 2026-11-29
 
 ### Added

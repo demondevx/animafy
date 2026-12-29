@@ -1,17 +1,17 @@
 {
   "name": "animafy-decoders",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc -b"
   },
-  "author": "Demondev_",
+  "author": "demondev_",
   "license": "MIT",
   "dependencies": {
-    "animafy-assets": "3.0.1",
-    "@napi-rs/canvas": "*",
+    "animafy-assets": "3.1.0",
+    "@napi-rs/canvas": "^1.2.1",
     "omggif": "*"
   },
   "repository": {

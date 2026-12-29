@@ -1,5 +1,12 @@
 import type { CanvasBuilder, DiscordStatus } from 'animafy-core';
-import { resolveTheme, type ThemeColors } from './themes.js';
+import {
+    LABEL_TEXT_STYLE,
+    STUDIO_TEXT_STYLE,
+    createCrestPath,
+    resolveTheme,
+    type TemplateColorSpace,
+    type ThemeColors
+} from './themes.js';
 
 export interface ProfileCardOptions {
     username: string;
@@ -14,6 +21,8 @@ export interface ProfileCardOptions {
     theme?: string;
     accentColor?: string;
     customColors?: Partial<ThemeColors>;
+    /** Optional output color space ('srgb' | 'display-p3'). */
+    colorSpace?: TemplateColorSpace;
 }
 
 export function buildProfileCard(canvas: CanvasBuilder, opts: ProfileCardOptions): void {
@@ -22,6 +31,9 @@ export function buildProfileCard(canvas: CanvasBuilder, opts: ProfileCardOptions
     const accent2 = t.accentSecondary;
 
     canvas.setSize(840, 440).setBackground(t.background);
+    if (opts.colorSpace) {
+        canvas.setColorSpace(opts.colorSpace);
+    }
 
     // Full-bleed atmospheric backdrop
     canvas.drawGradient(
@@ -67,6 +79,21 @@ export function buildProfileCard(canvas: CanvasBuilder, opts: ProfileCardOptions
             },
             radius: [22, 22, 0, 0]
         });
+        canvas.drawRect(18, 18, 804, 138, {
+            gradient: {
+                type: 'conic',
+                stops: [
+                    { offset: 0, color: accent },
+                    { offset: 0.45, color: accent2 },
+                    { offset: 1, color: accent }
+                ],
+                centerX: 690,
+                centerY: 42,
+                startAngle: 0.4
+            },
+            radius: [22, 22, 0, 0],
+            opacity: 0.2
+        });
         canvas.drawParticles({
             x: 18,
             y: 18,
@@ -90,8 +117,22 @@ export function buildProfileCard(canvas: CanvasBuilder, opts: ProfileCardOptions
         shadow: { blur: 28, offsetY: 12, color: 'rgba(0,0,0,0.45)' }
     });
 
+    // Corner crest accent on hero banner and dashed orbital ring around avatar
+    canvas.drawPath(createCrestPath(796, 44, 7), {
+        fillColor: '#FFFFFF',
+        opacity: 0.45
+    });
+
     // Dark cutout backing circle around avatar overlapping hero seam
     canvas.drawCircle(114, 146, 66, t.surface);
+
+    canvas
+        .pushState()
+        .setOpacity(0.35)
+        .drawCircle(114, 146, 72, undefined, accent, 1.2, {
+            lineDash: [4, 6]
+        })
+        .popState();
 
     // Avatar overlapping hero banner
     canvas.drawAvatar(opts.avatarUrl, 114, 146, 58, {
@@ -127,6 +168,7 @@ export function buildProfileCard(canvas: CanvasBuilder, opts: ProfileCardOptions
 
     // Username & inline badges row
     canvas.drawText(opts.username, 200, 184, {
+        ...STUDIO_TEXT_STYLE,
         fontSize: 30,
         fontWeight: 'extrabold',
         color: t.primaryText,
@@ -138,15 +180,22 @@ export function buildProfileCard(canvas: CanvasBuilder, opts: ProfileCardOptions
     if (opts.badges && opts.badges.length > 0) {
         const badgeText = opts.badges.join('  ');
         canvas.drawText(badgeText, 200, 216, {
+            ...STUDIO_TEXT_STYLE,
             fontSize: 20,
             fontWeight: 'semibold',
             color: t.secondaryText
         });
     }
 
+    // Subtle dashed separator before bio and stat cards
+    canvas.drawLine(48, 238, 792, 238, t.border, 1, 'round', {
+        lineDash: [4, 6]
+    });
+
     // Bio text (cleanly wrapped up to 2 lines with ellipsis)
     if (opts.bio) {
         canvas.drawText(opts.bio, 48, 266, {
+            ...STUDIO_TEXT_STYLE,
             fontSize: 16,
             fontWeight: 'medium',
             color: t.secondaryText,
@@ -179,6 +228,7 @@ export function buildProfileCard(canvas: CanvasBuilder, opts: ProfileCardOptions
             });
 
             canvas.drawText(stat.value, centerX, boxY + 38, {
+                ...STUDIO_TEXT_STYLE,
                 fontSize: 24,
                 fontWeight: 'extrabold',
                 align: 'center',
@@ -195,6 +245,7 @@ export function buildProfileCard(canvas: CanvasBuilder, opts: ProfileCardOptions
             });
 
             canvas.drawText(stat.label.toUpperCase(), centerX, boxY + 60, {
+                ...LABEL_TEXT_STYLE,
                 fontSize: 11,
                 fontWeight: 'bold',
                 align: 'center',

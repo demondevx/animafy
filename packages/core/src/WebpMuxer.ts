@@ -228,6 +228,55 @@ export class WebpMuxer {
             throw new Error('Cannot finish Animated WebP with 0 frames');
         }
 
+        const iccp = this.iccpChunk
+            ? ((this.iccpChunk.length & 1) === 1
+                ? Buffer.concat([this.iccpChunk, Buffer.from([0x00])])
+                : this.iccpChunk)
+            : null;
+        const hasAlpha = this.hasAlpha;
+
+        if (this.frames.length === 1) {
+            const frame = this.frames[0];
+            const bitstream = (frame.bitstream.length & 1) === 1
+                ? Buffer.concat([frame.bitstream, Buffer.from([0x00])])
+                : frame.bitstream;
+            const startsWithAlph = bitstream.length >= 4
+                && bitstream.subarray(0, 4).toString('ascii') === 'ALPH';
+
+            const chunks: Buffer[] = [];
+            if (startsWithAlph || iccp) {
+                const vp8x = Buffer.alloc(18);
+                vp8x.write('VP8X', 0, 'ascii');
+                vp8x.writeUInt32LE(10, 4);
+                let flags = 0;
+                if (hasAlpha || startsWithAlph) flags |= 0x10;
+                if (iccp) flags |= 0x20;
+                vp8x[8] = flags;
+                vp8x.writeUIntLE(this.width - 1, 12, 3);
+                vp8x.writeUIntLE(this.height - 1, 15, 3);
+                chunks.push(vp8x);
+
+                if (iccp) {
+                    chunks.push(iccp);
+                }
+            }
+
+            chunks.push(bitstream);
+
+            const body = Buffer.concat(chunks);
+            const riff = Buffer.alloc(12);
+            riff.write('RIFF', 0, 'ascii');
+            riff.writeUInt32LE(4 + body.length, 4);
+            riff.write('WEBP', 8, 'ascii');
+
+            this.prevPixels = null;
+            this.frames.length = 0;
+            this.iccpChunk = null;
+            this.hasAlpha = false;
+
+            return Buffer.concat([riff, body]);
+        }
+
         const chunks: Buffer[] = [];
 
         // 1. VP8X extended header chunk (18 bytes)
@@ -235,16 +284,16 @@ export class WebpMuxer {
         vp8x.write('VP8X', 0, 'ascii');
         vp8x.writeUInt32LE(10, 4);
         let flags = 0x02; // Animation flag
-        if (this.hasAlpha) flags |= 0x10;
-        if (this.iccpChunk) flags |= 0x20;
+        if (hasAlpha) flags |= 0x10;
+        if (iccp) flags |= 0x20;
         vp8x[8] = flags;
         vp8x.writeUIntLE(this.width - 1, 12, 3);
         vp8x.writeUIntLE(this.height - 1, 15, 3);
         chunks.push(vp8x);
 
         // 2. Global deduplicated ICCP color profile chunk (if present)
-        if (this.iccpChunk) {
-            chunks.push(this.iccpChunk);
+        if (iccp) {
+            chunks.push(iccp);
         }
 
         // 3. ANIM global animation parameters chunk (14 bytes)
@@ -279,6 +328,8 @@ export class WebpMuxer {
 
         this.prevPixels = null;
         this.frames.length = 0;
+        this.iccpChunk = null;
+        this.hasAlpha = false;
 
         return Buffer.concat([riff, body]);
     }

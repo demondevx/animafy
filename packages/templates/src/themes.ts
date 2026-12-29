@@ -1,3 +1,49 @@
+import { Path2D, PathOp, combinePaths, roundPath } from 'animafy-core';
+
+export type TemplateColorSpace = 'srgb' | 'display-p3';
+
+export const STUDIO_TEXT_STYLE = {
+    fontKerning: 'normal',
+    textRendering: 'optimizeLegibility'
+} as const;
+
+export const LABEL_TEXT_STYLE = {
+    fontKerning: 'normal',
+    textRendering: 'optimizeLegibility',
+    fontVariantCaps: 'small-caps'
+} as const;
+
+/** Builds a clean vector ring (annulus) via Path2D CSG difference for conic accent halos. */
+export function createConicRingPath(
+    cx: number,
+    cy: number,
+    innerRadius: number,
+    outerRadius: number
+): Path2D {
+    const outer = new Path2D();
+    outer.arc(cx, cy, outerRadius, 0, Math.PI * 2);
+    const inner = new Path2D();
+    inner.arc(cx, cy, innerRadius, 0, Math.PI * 2);
+    return combinePaths(outer, inner, PathOp.Difference);
+}
+
+/** Builds a geometric diamond-star emblem using Path2D CSG union and corner rounding. */
+export function createCrestPath(cx: number, cy: number, radius: number): Path2D {
+    const diamond = new Path2D();
+    diamond.moveTo(cx, cy - radius);
+    diamond.lineTo(cx + radius, cy);
+    diamond.lineTo(cx, cy + radius);
+    diamond.lineTo(cx - radius, cy);
+    diamond.closePath();
+
+    const s = radius * 0.62;
+    const square = new Path2D();
+    square.rect(cx - s, cy - s, s * 2, s * 2);
+
+    const merged = combinePaths(diamond, square, PathOp.Union);
+    return roundPath(merged, Math.max(1, radius * 0.16));
+}
+
 export interface ThemeColors {
     background: string;
     backgroundEnd: string;

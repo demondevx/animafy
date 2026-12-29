@@ -1,6 +1,6 @@
 {
   "name": "animafy-templates",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -10,11 +10,11 @@
   "scripts": {
     "build": "tsc -b"
   },
-  "author": "Demondev_",
+  "author": "demondev_",
   "license": "MIT",
   "dependencies": {
-    "animafy-core": "3.0.1",
-    "animafy-assets": "3.0.1"
+    "animafy-core": "3.1.0",
+    "animafy-assets": "3.1.0"
   },
   "repository": {
     "type": "git",

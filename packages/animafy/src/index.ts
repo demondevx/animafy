@@ -1,8 +1,13 @@
 import { AssetManager, type CacheOptions } from 'animafy-assets';
 import {
     CanvasBuilder, GifWorkerPool, TimelineBuilder,
-    registerFont, hasFont, loadFontsFromDir,
-    type RenderOptions
+    PdfDocumentBuilder, clearSkiaCache,
+    registerFont, registerFontKey, hasFont, loadFontsFromDir,
+    setFontAlias, removeFont, removeFonts, removeAllFonts,
+    getFontVariationAxes, hasFontVariations,
+    type ExportFormat, type ExportOptions,
+    type FontFaceDescriptors, type FontKey, type FontVariationAxis,
+    type PDFMetadata
 } from 'animafy-core';
 import * as os from 'os';
 import { OmggifDecoder, WebpDecoder } from 'animafy-decoders';
@@ -14,7 +19,7 @@ import {
     type LevelUpCardOptions, type SpotifyCardOptions
 } from 'animafy-templates';
 
-export const ANIMAFY_VERSION = '3.0.1';
+export const ANIMAFY_VERSION = '3.1.0';
 
 let hasCheckedForUpdates = false;
 
@@ -66,9 +71,9 @@ export interface AnimafyClientOptions {
 
 export interface TemplateExportOptions {
     animated?: boolean;
-    /** Output format ('webp' | 'gif' | 'png'). Defaults to 'webp' when animated: true, or 'png' when static. */
-    format?: 'webp' | 'gif' | 'png';
-    renderOptions?: RenderOptions;
+    /** Output format. Defaults to 'webp' when animated: true, or 'png' when static. */
+    format?: ExportFormat;
+    renderOptions?: ExportOptions;
 }
 
 export class AnimafyClient {
@@ -92,19 +97,44 @@ export class AnimafyClient {
         return new TimelineBuilder(this.assetManager, this.workerPool);
     }
 
+    /** Creates a fluent multi-page vector PDF builder. */
+    public pdf(metadata?: PDFMetadata): PdfDocumentBuilder {
+        return new PdfDocumentBuilder(metadata);
+    }
+
     public get cache(): AssetManager {
         return this.assetManager;
+    }
+
+    /** Clears in-memory asset and Skia native caches without stopping worker threads. */
+    public clearCache(): void {
+        this.assetManager.clear();
+        clearSkiaCache();
     }
 
     /** Gracefully terminates all background worker threads and clears caches. */
     public async destroy(): Promise<void> {
         this.assetManager.clear();
+        clearSkiaCache();
         await this.workerPool.destroy();
     }
 
     /** Registers a custom .ttf, .otf, or .woff2 font from a file path or Buffer. */
-    public registerFont(source: string | Buffer, familyAlias?: string): boolean {
-        return registerFont(source, familyAlias);
+    public registerFont(
+        source: string | Buffer,
+        familyAlias?: string,
+        descriptors?: FontFaceDescriptors
+    ): boolean {
+        return registerFont(source, familyAlias, descriptors);
+    }
+
+    /** Registers a custom font and returns its FontKey handle for later removal, or null on failure. */
+    public registerFontKey(
+        source: string | Buffer,
+        familyAlias?: string,
+        descriptors?: FontFaceDescriptors
+    ): FontKey | null {
+        return registerFontKey(source, familyAlias, descriptors);
     }
 
     /** Checks whether a font family is available. */
@@ -115,6 +145,46 @@ export class AnimafyClient {
     /** Registers all valid font files inside a directory. */
     public loadFontsFromDir(dirPath: string): number {
         return loadFontsFromDir(dirPath);
+    }
+
+    /** Assigns an alias name to an already registered font family. */
+    public setFontAlias(fontName: string, alias: string): boolean {
+        return setFontAlias(fontName, alias);
+    }
+
+    /** Unregisters a single font previously returned by registerFontKey(). */
+    public removeFont(key: FontKey): boolean {
+        return removeFont(key);
+    }
+
+    /** Unregisters multiple fonts in a single batch rebuild. */
+    public removeFonts(keys: FontKey[]): number {
+        return removeFonts(keys);
+    }
+
+    /** Removes all registered custom fonts from GlobalFonts. */
+    public removeAllFonts(): number {
+        return removeAllFonts();
+    }
+
+    /** Returns OpenType variation axes for a registered font style. */
+    public getFontVariationAxes(
+        familyName: string,
+        weight?: number,
+        width?: number,
+        slant?: number
+    ): FontVariationAxis[] {
+        return getFontVariationAxes(familyName, weight, width, slant);
+    }
+
+    /** Checks whether a registered font style exposes OpenType variation axes. */
+    public hasFontVariations(
+        familyName: string,
+        weight?: number,
+        width?: number,
+        slant?: number
+    ): boolean {
+        return hasFontVariations(familyName, weight, width, slant);
     }
 
     private exportTemplate(builder: CanvasBuilder, opts: TemplateExportOptions): Promise<Buffer> {
@@ -168,7 +238,8 @@ export function createAnimafy(options?: AnimafyClientOptions): AnimafyClient {
             ttl: 5 * 60 * 1000,
             ...options?.cache
         },
-        workerPoolSize: options?.workerPoolSize
+        workerPoolSize: options?.workerPoolSize,
+        checkUpdates: options?.checkUpdates
     });
 
     client.cache.setGifDecoder(new OmggifDecoder());
@@ -179,17 +250,42 @@ export function createAnimafy(options?: AnimafyClientOptions): AnimafyClient {
 // Re-export public API surface
 export {
     CanvasBuilder, TimelineBuilder, WebpMuxer, Easings,
+    AnimationRenderer, extractStraightRgbaFrame,
     DEFAULT_FONT_FAMILY, MONO_FONT_FAMILY,
-    registerFont, hasFont, loadFontsFromDir
+    GlobalFonts, FontKey, setTextRenderer, getTextRenderer,
+    registerFont, registerFontKey, hasFont, loadFontsFromDir,
+    setFontAlias, removeFont, removeFonts, removeAllFonts,
+    getFontVariationAxes, hasFontVariations,
+    clearAllCache, clearSkiaCache,
+    PdfDocumentBuilder, PDFDocument, SvgExportFlag, convertSVGTextToPath,
+    PngFilter, ChromaSubsampling, buildSvgExportFlag,
+    WebCodecsNotInstalledError, loadWebCodecs, isWebCodecsAvailable, exportVideoFrames,
+    Path2D, PathOp, FillType, StrokeCap, StrokeJoin,
+    DOMMatrix, DOMPoint, DOMRect,
+    toPath2D, combinePaths, trimPath, dashPath, roundPath,
+    simplifyPath, asWindingPath, strokePath, transformPath
 } from 'animafy-core';
 export type {
-    RenderOptions, RenderMetrics, DrawOperation, GradientStop,
+    RenderOptions, RenderMetrics, AnimationRendererOptions, RenderTarget,
+    DrawOperation, GradientStop,
     TimelineExportOptions, TransitionEffect, EasingName, EasingFunction,
-    TextOptions, AvatarOptions, ImageOptions, RectOptions,
+    TextOptions, AvatarOptions, ImageOptions, RectOptions, RectGradientOptions,
     GlassRectOptions, BadgeOptions, PolygonOptions, ProgressBarOptions,
     ParticleOptions, ShimmerOptions, LottieOptions,
+    PathDrawOptions, CurveSegment,
+    PatternSource, PatternRepeat, PatternFillOptions, PatternOptions,
+    AntialiasMode,
+    TextDirectionValue, FontVariantCapsValue, FontKerningValue,
+    FontStretchValue, TextRenderingValue,
     FrameAnimationContext, FrameAnimationCallback,
-    ShadowStyle, DiscordStatus, BlendModeValue, CornerRadius, FontWeightValue
+    ShadowStyle, DiscordStatus, BlendModeValue, CornerRadius, FontWeightValue,
+    FontFaceDescriptors, FontVariationAxis, TextRenderer,
+    PDFMetadata, Rect, AvifConfig, JpegEncodeOptions, PngEncodeOptions,
+    ImageMetadata, ConvertToBlobOptions, SvgExportOptions,
+    ExportFormat, ExportOptions, PdfRenderablePage,
+    VideoExportOptions, VideoFrameRenderContext, VideoFrameProducer,
+    WebCodecsVideoFrame, WebCodecsVideoEncoder, WebCodecsMuxer, WebCodecsModule,
+    StrokeOptions, DOMMatrix2DInit, DOMMatrixInit
 } from 'animafy-core';
 export { OmggifDecoder, WebpDecoder } from 'animafy-decoders';
 export { THEMES, resolveTheme } from 'animafy-templates';

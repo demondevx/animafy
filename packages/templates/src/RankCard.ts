@@ -1,5 +1,13 @@
 import type { CanvasBuilder, DiscordStatus } from 'animafy-core';
-import { resolveTheme, type ThemeColors } from './themes.js';
+import {
+    LABEL_TEXT_STYLE,
+    STUDIO_TEXT_STYLE,
+    createConicRingPath,
+    createCrestPath,
+    resolveTheme,
+    type TemplateColorSpace,
+    type ThemeColors
+} from './themes.js';
 
 export interface RankCardOptions {
     username: string;
@@ -19,6 +27,8 @@ export interface RankCardOptions {
     theme?: string;
     accentColor?: string;
     customColors?: Partial<ThemeColors>;
+    /** Optional output color space ('srgb' | 'display-p3'). */
+    colorSpace?: TemplateColorSpace;
 }
 
 export function buildRankCard(canvas: CanvasBuilder, opts: RankCardOptions): void {
@@ -28,6 +38,9 @@ export function buildRankCard(canvas: CanvasBuilder, opts: RankCardOptions): voi
     const targetProgress = Math.max(0, Math.min(1, opts.maxXp > 0 ? opts.xp / opts.maxXp : 0));
 
     canvas.setSize(934, 282).setBackground(t.background);
+    if (opts.colorSpace) {
+        canvas.setColorSpace(opts.colorSpace);
+    }
 
     if (opts.bannerUrl) {
         canvas.drawImage(opts.bannerUrl, 0, 0, 934, 282, { fit: 'cover' });
@@ -99,6 +112,36 @@ export function buildRankCard(canvas: CanvasBuilder, opts: RankCardOptions): voi
         durationMs: 1800
     });
 
+    // Subtle geometric crest and conic avatar halo
+    canvas.drawPath(createCrestPath(42, 42, 7), {
+        fillColor: accent,
+        opacity: 0.55
+    });
+
+    canvas.drawPath(createConicRingPath(124, 141, 79, 83), {
+        gradient: {
+            type: 'conic',
+            stops: [
+                { offset: 0, color: accent },
+                { offset: 0.5, color: accent2 },
+                { offset: 1, color: accent }
+            ],
+            centerX: 124,
+            centerY: 141,
+            startAngle: -Math.PI / 4
+        },
+        opacity: 0.4
+    });
+
+    canvas
+        .pushState()
+        .setOpacity(0.55)
+        .drawCircle(124, 141, 90, undefined, t.border, 1.2, {
+            lineDash: [5, 7],
+            lineDashOffset: 2
+        })
+        .popState();
+
     // Avatar with neon gradient ring, glow, and optional Discord status/decoration
     canvas.drawAvatar(opts.avatarUrl, 124, 141, 72, {
         borderGradient: [
@@ -116,6 +159,7 @@ export function buildRankCard(canvas: CanvasBuilder, opts: RankCardOptions): voi
 
     // Username (ExtraBold, truncated cleanly so it never collides with badges)
     canvas.drawText(opts.username, 226, 98, {
+        ...STUDIO_TEXT_STYLE,
         fontSize: 32,
         fontWeight: 'extrabold',
         color: t.primaryText,
@@ -139,6 +183,7 @@ export function buildRankCard(canvas: CanvasBuilder, opts: RankCardOptions): voi
         });
     } else {
         canvas.drawText(`SERVER RANKING`, 226, 130, {
+            ...LABEL_TEXT_STYLE,
             fontSize: 12,
             fontWeight: 'bold',
             letterSpacing: 1.8,
@@ -164,11 +209,18 @@ export function buildRankCard(canvas: CanvasBuilder, opts: RankCardOptions): voi
     });
 
     canvas.drawText(`RANK #${opts.rank}`, 884, 126, {
+        ...STUDIO_TEXT_STYLE,
+        fontFeatureSettings: '"tnum" 1',
         fontSize: 16,
         fontWeight: 'bold',
         align: 'right',
         letterSpacing: 0.8,
         color: t.secondaryText
+    });
+
+    // Subtle dashed hairline divider above XP bar
+    canvas.drawLine(226, 156, 884, 156, t.border, 1, 'round', {
+        lineDash: [4, 6]
     });
 
     // Animated XP progress bar + rolling XP counter (rests at 100% target on static PNG exports)
@@ -205,6 +257,8 @@ export function buildRankCard(canvas: CanvasBuilder, opts: RankCardOptions): voi
             barX,
             228,
             {
+                ...STUDIO_TEXT_STYLE,
+                fontFeatureSettings: '"tnum" 1',
                 fontSize: 14,
                 fontWeight: 'semibold',
                 color: t.secondaryText
@@ -212,6 +266,8 @@ export function buildRankCard(canvas: CanvasBuilder, opts: RankCardOptions): voi
         );
 
         frame.drawText(`${pct}%`, barX + barW, 228, {
+            ...STUDIO_TEXT_STYLE,
+            fontFeatureSettings: '"tnum" 1',
             fontSize: 14,
             fontWeight: 'bold',
             align: 'right',

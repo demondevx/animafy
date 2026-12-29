@@ -1,19 +1,27 @@
 {
   "name": "animafy-core",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc -b"
   },
-  "author": "Demondev_",
+  "author": "demondev_",
   "license": "MIT",
   "dependencies": {
-    "animafy-assets": "3.0.1",
-    "animafy-emoji": "3.0.1",
-    "animafy-text": "3.0.1",
-    "@napi-rs/canvas": "*"
+    "animafy-assets": "3.1.0",
+    "animafy-emoji": "3.1.0",
+    "animafy-text": "3.1.0",
+    "@napi-rs/canvas": "^1.2.1"
+  },
+  "peerDependencies": {
+    "@napi-rs/webcodecs": ">=1.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@napi-rs/webcodecs": {
+      "optional": true
+    }
   },
   "repository": {
     "type": "git",

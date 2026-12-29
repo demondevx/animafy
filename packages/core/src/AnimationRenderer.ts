@@ -1,19 +1,46 @@
-import { createCanvas, ImageData, LottieAnimation } from '@napi-rs/canvas';
-import type { Canvas, CanvasGradient, SKRSContext2D } from '@napi-rs/canvas';
+import { createCanvas, DOMMatrix, ImageData, LottieAnimation, Path2D } from '@napi-rs/canvas';
+import type {
+    Canvas,
+    CanvasGradient,
+    CanvasPattern,
+    SKRSContext2D,
+    SvgCanvas,
+} from '@napi-rs/canvas';
 import { readFile } from 'node:fs/promises';
 import type { AssetManager, AssetItem } from 'animafy-assets';
 import { CanvasBuilder } from './CanvasBuilder.js';
 import { Easings } from './Easings.js';
 import type {
-    AnimateOperation, CornerRadius, DiscordStatus, DrawAvatarOperation,
-    DrawBadgeOperation, DrawCircleOperation, DrawGlassRectOperation,
-    DrawGradientOperation, DrawImageOperation, DrawLineOperation,
-    DrawLottieOperation, DrawOperation, DrawParticlesOperation,
-    DrawPolygonOperation, DrawProgressBarOperation, DrawRectOperation,
-    DrawShimmerOperation, DrawTextOperation, FrameAnimationContext,
-    GradientStop, ShadowStyle
+    AnimateOperation,
+    CornerRadius,
+    CurveSegment,
+    DiscordStatus,
+    DrawAvatarOperation,
+    DrawBadgeOperation,
+    DrawCircleOperation,
+    DrawCurveOperation,
+    DrawGlassRectOperation,
+    DrawGradientOperation,
+    DrawImageOperation,
+    DrawLineOperation,
+    DrawLottieOperation,
+    DrawOperation,
+    DrawParticlesOperation,
+    DrawPathOperation,
+    DrawPatternOperation,
+    DrawPolygonOperation,
+    DrawProgressBarOperation,
+    DrawRectOperation,
+    DrawShimmerOperation,
+    DrawTextOperation,
+    FrameAnimationContext,
+    GradientStop,
+    PathDrawOptions,
+    PatternFillOptions,
+    ShadowStyle,
 } from './Operations.js';
 import { normalizeFontFamily, resolveFontWeight, type FontWeightValue } from './Fonts.js';
+import { type DOMMatrixInit } from './Vector.js';
 import { TextSegmenter, SegmentType } from 'animafy-text';
 import { EmojiFetcher } from 'animafy-emoji';
 import type { GifWorkerPool } from './GifWorkerPool.js';
@@ -45,6 +72,48 @@ export interface RenderOptions {
     duration?: number;
     /** Loop count (0 = infinite loop, default: 0). */
     loop?: number;
+    /** Color space for rendering canvases ('srgb' | 'display-p3'). */
+    colorSpace?: 'srgb' | 'display-p3';
+}
+
+export interface AnimationRendererOptions {
+    colorSpace?: 'srgb' | 'display-p3';
+    colorType?: 'unorm8' | 'float16';
+    isVectorTarget?: boolean;
+}
+
+export type RenderTarget =
+    | Canvas
+    | SvgCanvas
+    | { ctx: SKRSContext2D | CanvasRenderingContext2D; width: number; height: number };
+
+/**
+ * Copies premultiplied RGBA bytes from `canvas.data()` into a V8-owned
+ * transferable Uint8Array and converts semi-transparent pixels back to straight
+ * RGBA in a single pass.
+ */
+export function extractStraightRgbaFrame(canvas: Canvas): { data: Uint8Array; buffer: ArrayBuffer } {
+    const src = canvas.data();
+    const dst = new Uint8Array(src.length);
+    for (let i = 0; i < src.length; i += 4) {
+        const a = src[i + 3];
+        if (a === 0) {
+            continue;
+        }
+        if (a === 255) {
+            dst[i] = src[i];
+            dst[i + 1] = src[i + 1];
+            dst[i + 2] = src[i + 2];
+            dst[i + 3] = 255;
+        } else {
+            const inv = 255 / a;
+            dst[i] = Math.min(255, Math.round(src[i] * inv));
+            dst[i + 1] = Math.min(255, Math.round(src[i + 1] * inv));
+            dst[i + 2] = Math.min(255, Math.round(src[i + 2] * inv));
+            dst[i + 3] = a;
+        }
+    }
+    return { data: dst, buffer: dst.buffer };
 }
 
 type LayoutItem =
@@ -54,6 +123,17 @@ type LayoutItem =
 interface LayoutLine {
     items: LayoutItem[];
     totalWidth: number;
+}
+
+interface PrefixTrackedState {
+    hasActiveFilter: boolean;
+    hasActiveShadow: boolean;
+    activeOpacity: number;
+    activeBlend: string;
+    hasTransform: boolean;
+    hasClip: boolean;
+    hasLineDash: boolean;
+    hasAntialias: boolean;
 }
 
 function mulberry32(seed: number): () => number {
@@ -72,6 +152,11 @@ export class AnimationRenderer {
 
     private readonly ctx: SKRSContext2D;
     private readonly assetManager: AssetManager;
+    private readonly targetWidth: number;
+    private readonly targetHeight: number;
+    private readonly sourceCanvas: Canvas | null;
+    private readonly colorSpace?: 'srgb' | 'display-p3';
+    private readonly isVectorTarget: boolean;
     private readonly scratchCanvas: Canvas;
     private readonly scratchCtx: SKRSContext2D;
     private glassBackdropCanvas: Canvas | null = null;
@@ -80,43 +165,105 @@ export class AnimationRenderer {
     private lottieOffscreenCtx: SKRSContext2D | null = null;
 
     constructor(
-        private readonly canvas: Canvas,
+        target: RenderTarget,
         assetManager: AssetManager,
-        private readonly workerPool?: GifWorkerPool
+        private readonly workerPool?: GifWorkerPool,
+        options?: AnimationRendererOptions
     ) {
         this.assetManager = assetManager;
-        this.ctx = canvas.getContext('2d');
-        this.ctx.imageSmoothingEnabled = true;
-        this.ctx.imageSmoothingQuality = 'high';
+        this.colorSpace = options?.colorSpace;
+
+        const ctxOptions =
+            options?.colorSpace || options?.colorType
+                ? {
+                    ...(options.colorSpace ? { colorSpace: options.colorSpace } : {}),
+                    ...(options.colorType ? { colorType: options.colorType } : {})
+                }
+                : undefined;
+
+        if ('getContext' in target) {
+            this.ctx = (ctxOptions
+                ? target.getContext('2d', ctxOptions)
+                : target.getContext('2d')) as SKRSContext2D;
+            this.targetWidth = target.width;
+            this.targetHeight = target.height;
+            this.sourceCanvas = typeof (target as Canvas).data === 'function' ? (target as Canvas) : null;
+        } else {
+            this.ctx = target.ctx as SKRSContext2D;
+            this.targetWidth = target.width;
+            this.targetHeight = target.height;
+            this.sourceCanvas = null;
+        }
+
+        this.isVectorTarget = options?.isVectorTarget ?? (this.sourceCanvas === null);
+
+        if ('imageSmoothingEnabled' in this.ctx) {
+            this.ctx.imageSmoothingEnabled = true;
+            this.ctx.imageSmoothingQuality = 'high';
+        }
 
         this.scratchCanvas = createCanvas(1, 1);
-        this.scratchCtx = this.scratchCanvas.getContext('2d');
+        this.scratchCtx = this.scratchCanvas.getContext(
+            '2d',
+            this.colorSpace ? { colorSpace: this.colorSpace } : undefined
+        );
         this.scratchCtx.imageSmoothingEnabled = true;
         this.scratchCtx.imageSmoothingQuality = 'high';
     }
 
-    private async resolveLottie(source: string): Promise<LottieAnimation | null> {
-        const cached = AnimationRenderer.lottieCache.get(source);
+    public static clearLottieCache(): void {
+        AnimationRenderer.lottieCache.clear();
+    }
+
+    public static async renderStaticToContext(
+        ctx: SKRSContext2D | CanvasRenderingContext2D,
+        width: number,
+        height: number,
+        operations: ReadonlyArray<DrawOperation>,
+        backgroundColor: string | undefined,
+        assetManager: AssetManager,
+        isVectorTarget: boolean = true
+    ): Promise<void> {
+        const renderer = new AnimationRenderer(
+            { ctx, width, height },
+            assetManager,
+            undefined,
+            { isVectorTarget }
+        );
+        await renderer.loadAssets(operations);
+        renderer.renderStatic(operations, backgroundColor);
+    }
+
+    private getLottieCacheKey(source: string, resourcePath?: string): string {
+        return resourcePath ? `${source}::${resourcePath}` : source;
+    }
+
+    private async resolveLottie(source: string, resourcePath?: string): Promise<LottieAnimation | null> {
+        const cacheKey = this.getLottieCacheKey(source, resourcePath);
+        const cached = AnimationRenderer.lottieCache.get(cacheKey);
         if (cached) return cached;
 
         try {
             let anim: LottieAnimation;
+            const loadOpts = resourcePath ? { resourcePath } : undefined;
             if (source.startsWith('inline:')) {
-                anim = LottieAnimation.loadFromData(source.slice('inline:'.length));
+                anim = LottieAnimation.loadFromData(source.slice('inline:'.length), loadOpts);
             } else if (/^https?:\/\//i.test(source)) {
                 const res = await fetch(source);
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const text = await res.text();
-                anim = LottieAnimation.loadFromData(text);
-            } else {
+                anim = LottieAnimation.loadFromData(text, loadOpts);
+            } else if (resourcePath) {
                 const raw = await readFile(source, 'utf8');
-                anim = LottieAnimation.loadFromData(raw);
+                anim = LottieAnimation.loadFromData(raw, { resourcePath });
+            } else {
+                anim = LottieAnimation.loadFromFile(source);
             }
             if (AnimationRenderer.lottieCache.size >= 100) {
                 const firstKey = AnimationRenderer.lottieCache.keys().next().value;
                 if (firstKey !== undefined) AnimationRenderer.lottieCache.delete(firstKey);
             }
-            AnimationRenderer.lottieCache.set(source, anim);
+            AnimationRenderer.lottieCache.set(cacheKey, anim);
             return anim;
         } catch (err: any) {
             console.error(`Failed to load Lottie animation:`, err.message);
@@ -134,6 +281,12 @@ export class AnimationRenderer {
                 }
                 return null;
             }));
+        };
+
+        const enqueuePatternSource = (pattern?: PatternFillOptions) => {
+            if (pattern && typeof pattern.source === 'string') {
+                enqueueUrl(pattern.source);
+            }
         };
 
         const enqueueTextEmojis = (text: string) => {
@@ -155,22 +308,31 @@ export class AnimationRenderer {
                     enqueueUrl(op.decorationUrl);
                 } else if (op.type === 'image') {
                     enqueueUrl(op.url);
+                } else if (op.type === 'pattern') {
+                    if (typeof op.source === 'string') {
+                        enqueueUrl(op.source);
+                    }
+                } else if (op.type === 'rect') {
+                    enqueuePatternSource(op.pattern);
+                } else if (op.type === 'path' || op.type === 'curve') {
+                    enqueuePatternSource(op.options.pattern);
                 } else if (op.type === 'text' || op.type === 'badge') {
                     enqueueTextEmojis(op.text);
                 } else if (op.type === 'lottie') {
-                    promises.push(this.resolveLottie(op.source));
+                    promises.push(this.resolveLottie(op.source, op.options.resourcePath));
                 } else if (op.type === 'animate') {
                     // Probe procedural callback at progress=1 so any dynamic image/emoji URLs are preloaded
                     const probeBuilder = new CanvasBuilder(this.assetManager);
-                    probeBuilder.setSize(this.canvas.width, this.canvas.height);
+                    probeBuilder.setSize(this.targetWidth, this.targetHeight);
+                    if (this.colorSpace) probeBuilder.setColorSpace(this.colorSpace);
                     op.callback(probeBuilder, {
                         progress: 1,
                         timeMs: op.durationMs ?? 1500,
                         frameIndex: 0,
                         totalFrames: 1,
                         durationMs: op.durationMs ?? 1500,
-                        width: this.canvas.width,
-                        height: this.canvas.height,
+                        width: this.targetWidth,
+                        height: this.targetHeight,
                         ease: Easings
                     });
                     scanOperations(probeBuilder.getOperations(), depth + 1);
@@ -189,11 +351,20 @@ export class AnimationRenderer {
             frameIndex: 0,
             totalFrames: 1,
             durationMs: 1000,
-            width: this.canvas.width,
-            height: this.canvas.height,
+            width: this.targetWidth,
+            height: this.targetHeight,
             ease: Easings
         };
         this.renderFrameAt(operations, backgroundColor, staticState, true);
+    }
+
+    private resetFrameContextState(): void {
+        this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        this.ctx.setLineDash([]);
+        this.ctx.lineDashOffset = 0;
+        if ('antialias' in this.ctx) {
+            this.ctx.antialias = 'default';
+        }
     }
 
     public renderFrameAt(
@@ -202,11 +373,17 @@ export class AnimationRenderer {
         state: FrameAnimationContext,
         isStaticRender: boolean = false
     ): void {
-        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-        this.fillBackground(backgroundColor);
+        this.ctx.save();
+        try {
+            this.resetFrameContextState();
+            this.ctx.clearRect(0, 0, this.targetWidth, this.targetHeight);
+            this.fillBackground(backgroundColor);
 
-        for (const op of operations) {
-            this.executeOperation(op, state, isStaticRender);
+            for (const op of operations) {
+                this.executeOperation(op, state, isStaticRender);
+            }
+        } finally {
+            this.ctx.restore();
         }
     }
 
@@ -242,6 +419,15 @@ export class AnimationRenderer {
         if (op.type === 'image') {
             return this.isAssetUrlAnimated(op.url);
         }
+        if (op.type === 'pattern') {
+            return typeof op.source === 'string' && this.isAssetUrlAnimated(op.source);
+        }
+        if (op.type === 'rect') {
+            return Boolean(op.pattern && typeof op.pattern.source === 'string' && this.isAssetUrlAnimated(op.pattern.source));
+        }
+        if (op.type === 'path' || op.type === 'curve') {
+            return Boolean(op.options.pattern && typeof op.options.pattern.source === 'string' && this.isAssetUrlAnimated(op.options.pattern.source));
+        }
         if (op.type === 'text' || op.type === 'badge') {
             return this.isTextAnimated(op.text);
         }
@@ -254,11 +440,17 @@ export class AnimationRenderer {
 
     private computeStaticPrefixCount(operations: ReadonlyArray<DrawOperation>): number {
         let safeBoundary = 0;
-        let stateDepth = 0;
-        let hasActiveFilter = false;
-        let hasActiveShadow = false;
-        let activeOpacity = 1;
-        let activeBlend = 'source-over';
+        const stateStack: PrefixTrackedState[] = [];
+        let current: PrefixTrackedState = {
+            hasActiveFilter: false,
+            hasActiveShadow: false,
+            activeOpacity: 1,
+            activeBlend: 'source-over',
+            hasTransform: false,
+            hasClip: false,
+            hasLineDash: false,
+            hasAntialias: false
+        };
 
         for (let i = 0; i < operations.length; i++) {
             const op = operations[i];
@@ -266,21 +458,64 @@ export class AnimationRenderer {
                 break;
             }
 
-            if (op.type === 'pushState') stateDepth++;
-            else if (op.type === 'popState') stateDepth = Math.max(0, stateDepth - 1);
-            else if (op.type === 'filter') hasActiveFilter = op.filter !== 'none';
-            else if (op.type === 'clearFilter') hasActiveFilter = false;
-            else if (op.type === 'shadow') hasActiveShadow = op.blur > 0 || op.offsetX !== 0 || op.offsetY !== 0;
-            else if (op.type === 'clearShadow') hasActiveShadow = false;
-            else if (op.type === 'opacity') activeOpacity = op.value;
-            else if (op.type === 'blendMode') activeBlend = op.mode;
+            switch (op.type) {
+                case 'pushState':
+                    stateStack.push({ ...current });
+                    break;
+                case 'popState':
+                    if (stateStack.length > 0) {
+                        current = stateStack.pop()!;
+                    }
+                    break;
+                case 'filter':
+                    current.hasActiveFilter = op.filter !== 'none';
+                    break;
+                case 'clearFilter':
+                    current.hasActiveFilter = false;
+                    break;
+                case 'shadow':
+                    current.hasActiveShadow = op.blur > 0 || op.offsetX !== 0 || op.offsetY !== 0;
+                    break;
+                case 'clearShadow':
+                    current.hasActiveShadow = false;
+                    break;
+                case 'opacity':
+                    current.activeOpacity = op.value;
+                    break;
+                case 'blendMode':
+                    current.activeBlend = op.mode;
+                    break;
+                case 'translate':
+                case 'rotate':
+                case 'scale':
+                case 'transform':
+                case 'setTransform':
+                    current.hasTransform = true;
+                    break;
+                case 'resetTransform':
+                    current.hasTransform = false;
+                    break;
+                case 'clipPath':
+                    current.hasClip = true;
+                    break;
+                case 'setLineDash':
+                    current.hasLineDash = op.segments.length > 0 || (op.offset ?? 0) !== 0;
+                    break;
+                case 'setAntialias':
+                    current.hasAntialias = op.mode !== 'default';
+                    break;
+            }
 
             if (
-                stateDepth === 0 &&
-                !hasActiveFilter &&
-                !hasActiveShadow &&
-                activeOpacity === 1 &&
-                activeBlend === 'source-over'
+                stateStack.length === 0 &&
+                !current.hasActiveFilter &&
+                !current.hasActiveShadow &&
+                current.activeOpacity === 1 &&
+                current.activeBlend === 'source-over' &&
+                !current.hasTransform &&
+                !current.hasClip &&
+                !current.hasLineDash &&
+                !current.hasAntialias
             ) {
                 safeBoundary = i + 1;
             }
@@ -315,6 +550,14 @@ export class AnimationRenderer {
                 checkUrl(op.decorationUrl);
             } else if (op.type === 'image') {
                 checkUrl(op.url);
+            } else if (op.type === 'pattern') {
+                if (typeof op.source === 'string') checkUrl(op.source);
+            } else if (op.type === 'rect') {
+                if (op.pattern && typeof op.pattern.source === 'string') checkUrl(op.pattern.source);
+            } else if (op.type === 'path' || op.type === 'curve') {
+                if (op.options.pattern && typeof op.options.pattern.source === 'string') {
+                    checkUrl(op.options.pattern.source);
+                }
             } else if (op.type === 'text' || op.type === 'badge') {
                 checkText(op.text);
             } else if (op.type === 'animate') {
@@ -324,7 +567,8 @@ export class AnimationRenderer {
             } else if (op.type === 'shimmer') {
                 maxDuration = Math.max(maxDuration, op.options.durationMs ?? 1600);
             } else if (op.type === 'lottie') {
-                const lottie = AnimationRenderer.lottieCache.get(op.source);
+                const cacheKey = this.getLottieCacheKey(op.source, op.options.resourcePath);
+                const lottie = AnimationRenderer.lottieCache.get(cacheKey);
                 if (lottie && lottie.duration > 0) {
                     const speed = Math.max(0.1, op.options.speed ?? 1);
                     maxDuration = Math.max(maxDuration, Math.round((lottie.duration * 1000) / speed));
@@ -335,11 +579,38 @@ export class AnimationRenderer {
         return maxDuration;
     }
 
+    private drawCanvasSource(
+        targetCtx: SKRSContext2D,
+        source: Canvas,
+        dx: number,
+        dy: number,
+        dw?: number,
+        dh?: number
+    ): void {
+        if (typeof targetCtx.drawCanvas === 'function') {
+            if (dw !== undefined && dh !== undefined) {
+                targetCtx.drawCanvas(source, dx, dy, dw, dh);
+            } else {
+                targetCtx.drawCanvas(source, dx, dy);
+            }
+        } else {
+            if (dw !== undefined && dh !== undefined) {
+                targetCtx.drawImage(source, dx, dy, dw, dh);
+            } else {
+                targetCtx.drawImage(source, dx, dy);
+            }
+        }
+    }
+
     public async renderAnimated(
         operations: ReadonlyArray<DrawOperation>,
         backgroundColor?: string,
         options?: RenderOptions
     ): Promise<Buffer> {
+        if (!this.sourceCanvas) {
+            throw new Error('renderAnimated requires a raster Canvas target');
+        }
+
         let maxDuration = options?.duration ?? this.detectMaxDuration(operations);
         if (maxDuration <= 0) maxDuration = 1200;
 
@@ -351,12 +622,15 @@ export class AnimationRenderer {
         const totalFrames = Math.max(1, Math.ceil(maxDuration / delayMs));
 
         const scale = options?.scale ?? (isFast ? 0.5 : 1);
-        const exportWidth = Math.max(1, Math.floor(this.canvas.width * scale));
-        const exportHeight = Math.max(1, Math.floor(this.canvas.height * scale));
+        const exportWidth = Math.max(1, Math.floor(this.targetWidth * scale));
+        const exportHeight = Math.max(1, Math.floor(this.targetHeight * scale));
+        const effectiveColorSpace = options?.colorSpace ?? this.colorSpace;
 
-        const needsScaling = exportWidth !== this.canvas.width || exportHeight !== this.canvas.height;
-        const exportCanvas = needsScaling ? createCanvas(exportWidth, exportHeight) : this.canvas;
-        const exportCtx = needsScaling ? exportCanvas.getContext('2d') : this.ctx;
+        const needsScaling = exportWidth !== this.targetWidth || exportHeight !== this.targetHeight;
+        const exportCanvas = needsScaling ? createCanvas(exportWidth, exportHeight) : this.sourceCanvas;
+        const exportCtx = needsScaling
+            ? exportCanvas.getContext('2d', effectiveColorSpace ? { colorSpace: effectiveColorSpace } : undefined)
+            : this.ctx;
         if (needsScaling) {
             exportCtx.imageSmoothingEnabled = true;
             exportCtx.imageSmoothingQuality = 'high';
@@ -379,8 +653,13 @@ export class AnimationRenderer {
         const staticPrefixCount = this.computeStaticPrefixCount(operations);
         let staticBaseCanvas: Canvas | null = null;
         if (staticPrefixCount > 0 && totalFrames > 1) {
-            staticBaseCanvas = createCanvas(this.canvas.width, this.canvas.height);
-            const staticRenderer = new AnimationRenderer(staticBaseCanvas, this.assetManager);
+            staticBaseCanvas = createCanvas(this.targetWidth, this.targetHeight);
+            const staticRenderer = new AnimationRenderer(
+                staticBaseCanvas,
+                this.assetManager,
+                undefined,
+                effectiveColorSpace ? { colorSpace: effectiveColorSpace } : undefined
+            );
             staticRenderer.renderStatic(operations.slice(0, staticPrefixCount), backgroundColor);
         }
 
@@ -391,42 +670,47 @@ export class AnimationRenderer {
         try {
             for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
                 const composeStart = performance.now();
-                this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
-                if (staticBaseCanvas) {
-                    this.ctx.drawImage(staticBaseCanvas, 0, 0);
-                } else {
-                    this.fillBackground(backgroundColor);
+                this.ctx.save();
+                try {
+                    this.resetFrameContextState();
+                    this.ctx.clearRect(0, 0, this.targetWidth, this.targetHeight);
+
+                    if (staticBaseCanvas) {
+                        this.drawCanvasSource(this.ctx, staticBaseCanvas, 0, 0);
+                    } else {
+                        this.fillBackground(backgroundColor);
+                    }
+
+                    const timeMs = frameIndex * delayMs;
+                    const progress = totalFrames > 1 ? frameIndex / (totalFrames - 1) : 1;
+                    const state: FrameAnimationContext = {
+                        progress,
+                        timeMs,
+                        frameIndex,
+                        totalFrames,
+                        durationMs: maxDuration,
+                        width: this.targetWidth,
+                        height: this.targetHeight,
+                        ease: Easings
+                    };
+
+                    for (const op of dynamicOperations) {
+                        this.executeOperation(op, state, false);
+                    }
+                } finally {
+                    this.ctx.restore();
                 }
 
-                const timeMs = frameIndex * delayMs;
-                const progress = totalFrames > 1 ? frameIndex / (totalFrames - 1) : 1;
-                const state: FrameAnimationContext = {
-                    progress,
-                    timeMs,
-                    frameIndex,
-                    totalFrames,
-                    durationMs: maxDuration,
-                    width: this.canvas.width,
-                    height: this.canvas.height,
-                    ease: Easings
-                };
-
-                for (const op of dynamicOperations) {
-                    this.executeOperation(op, state, false);
-                }
-
-                let imageData: ImageData;
                 if (needsScaling) {
                     exportCtx.clearRect(0, 0, exportWidth, exportHeight);
-                    exportCtx.drawImage(this.canvas, 0, 0, exportWidth, exportHeight);
-                    imageData = exportCtx.getImageData(0, 0, exportWidth, exportHeight);
-                } else {
-                    imageData = this.ctx.getImageData(0, 0, exportWidth, exportHeight);
+                    this.drawCanvasSource(exportCtx, this.sourceCanvas, 0, 0, exportWidth, exportHeight);
                 }
 
+                const { data, buffer } = extractStraightRgbaFrame(exportCanvas);
+
                 if (options?.onMetrics) {
-                    const hash = crypto.createHash('sha256').update(imageData.data).digest('hex');
+                    const hash = crypto.createHash('sha256').update(data).digest('hex');
                     frameHashes.push(hash);
                 }
 
@@ -434,7 +718,7 @@ export class AnimationRenderer {
 
                 const encodeAddStart = performance.now();
                 await session.addFrame(
-                    imageData.data.buffer as ArrayBuffer,
+                    buffer,
                     exportWidth,
                     exportHeight,
                     delayMs,
@@ -462,7 +746,7 @@ export class AnimationRenderer {
     private fillBackground(backgroundColor?: string): void {
         if (backgroundColor) {
             this.ctx.fillStyle = backgroundColor;
-            this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+            this.ctx.fillRect(0, 0, this.targetWidth, this.targetHeight);
         }
     }
 
@@ -473,7 +757,7 @@ export class AnimationRenderer {
     ): void {
         switch (op.type) {
             case 'rect':
-                this.renderRect(op);
+                this.renderRect(op, state.timeMs);
                 break;
 
             case 'glassRect':
@@ -514,6 +798,31 @@ export class AnimationRenderer {
 
             case 'progressBar':
                 this.renderProgressBar(op);
+                break;
+
+            case 'path':
+                this.renderPath(op, state.timeMs);
+                break;
+
+            case 'clipPath':
+                this.applyClipPath(op.path, op.fillRule);
+                break;
+
+            case 'curve':
+                this.renderCurve(op, state.timeMs);
+                break;
+
+            case 'custom':
+                this.ctx.save();
+                try {
+                    op.callback(this.ctx, this.targetWidth, this.targetHeight);
+                } finally {
+                    this.ctx.restore();
+                }
+                break;
+
+            case 'pattern':
+                this.renderPattern(op, state.timeMs);
                 break;
 
             case 'animate':
@@ -569,6 +878,72 @@ export class AnimationRenderer {
             case 'opacity':
                 this.ctx.globalAlpha = op.value;
                 break;
+
+            case 'translate':
+                this.ctx.translate(op.x, op.y);
+                break;
+
+            case 'rotate':
+                this.ctx.rotate(op.angleRad);
+                break;
+
+            case 'scale':
+                this.ctx.scale(op.x, op.y);
+                break;
+
+            case 'transform':
+                this.ctx.transform(op.a, op.b, op.c, op.d, op.e, op.f);
+                break;
+
+            case 'setTransform':
+                if (typeof op.matrixOrA === 'number') {
+                    this.ctx.setTransform(
+                        op.matrixOrA,
+                        op.b ?? 0,
+                        op.c ?? 0,
+                        op.d ?? 1,
+                        op.e ?? 0,
+                        op.f ?? 0
+                    );
+                } else {
+                    this.ctx.setTransform(DOMMatrix.fromMatrix(op.matrixOrA as DOMMatrixInit));
+                }
+                break;
+
+            case 'resetTransform':
+                this.ctx.resetTransform();
+                break;
+
+            case 'setLineDash':
+                this.ctx.setLineDash(op.segments);
+                if (op.offset !== undefined) {
+                    this.ctx.lineDashOffset = op.offset;
+                }
+                break;
+
+            case 'setAntialias':
+                if ('antialias' in this.ctx) {
+                    this.ctx.antialias = op.mode;
+                }
+                break;
+
+            case 'annotateLinkUrl':
+                if (typeof (this.ctx as any).annotateLinkUrl === 'function') {
+                    (this.ctx as any).annotateLinkUrl(op.left, op.top, op.right, op.bottom, op.url);
+                }
+                break;
+
+            case 'annotateNamedDestination':
+                if (typeof (this.ctx as any).annotateNamedDestination === 'function') {
+                    (this.ctx as any).annotateNamedDestination(op.x, op.y, op.name);
+                }
+                break;
+
+            case 'annotateLinkToDestination':
+                if (typeof (this.ctx as any).annotateLinkToDestination === 'function') {
+                    (this.ctx as any).annotateLinkToDestination(op.left, op.top, op.right, op.bottom, op.name);
+                }
+                break;
         }
     }
 
@@ -578,7 +953,8 @@ export class AnimationRenderer {
         isStaticRender: boolean
     ): void {
         const subBuilder = new CanvasBuilder(this.assetManager);
-        subBuilder.setSize(this.canvas.width, this.canvas.height);
+        subBuilder.setSize(this.targetWidth, this.targetHeight);
+        if (this.colorSpace) subBuilder.setColorSpace(this.colorSpace);
 
         const effectiveState: FrameAnimationContext = isStaticRender
             ? { ...state, progress: 1 }
@@ -601,8 +977,8 @@ export class AnimationRenderer {
         const opts = op.options;
         const rx = opts.x ?? 0;
         const ry = opts.y ?? 0;
-        const rw = opts.width ?? this.canvas.width;
-        const rh = opts.height ?? this.canvas.height;
+        const rw = opts.width ?? this.targetWidth;
+        const rh = opts.height ?? this.targetHeight;
         const count = Math.max(1, Math.min(250, opts.count ?? 26));
         const style = opts.style ?? 'sparkles';
         const colors = opts.colors && opts.colors.length > 0
@@ -747,22 +1123,9 @@ export class AnimationRenderer {
         state: FrameAnimationContext,
         isStaticRender: boolean
     ): void {
-        const lottie = AnimationRenderer.lottieCache.get(op.source);
+        const cacheKey = this.getLottieCacheKey(op.source, op.options.resourcePath);
+        const lottie = AnimationRenderer.lottieCache.get(cacheKey);
         if (!lottie) return;
-
-        const targetW = Math.max(1, Math.round(op.width));
-        const targetH = Math.max(1, Math.round(op.height));
-
-        if (!this.lottieOffscreenCanvas || !this.lottieOffscreenCtx) {
-            this.lottieOffscreenCanvas = createCanvas(targetW, targetH);
-            this.lottieOffscreenCtx = this.lottieOffscreenCanvas.getContext('2d');
-        } else if (
-            this.lottieOffscreenCanvas.width !== targetW ||
-            this.lottieOffscreenCanvas.height !== targetH
-        ) {
-            this.lottieOffscreenCanvas.width = targetW;
-            this.lottieOffscreenCanvas.height = targetH;
-        }
 
         let normPos: number;
         if (isStaticRender) {
@@ -774,8 +1137,42 @@ export class AnimationRenderer {
             normPos = state.progress % 1;
         }
 
-        this.lottieOffscreenCtx.clearRect(0, 0, targetW, targetH);
         lottie.seek(normPos);
+
+        const needsOffscreenIsolation =
+            !this.isVectorTarget &&
+            this.sourceCanvas !== null &&
+            (op.options.opacity !== undefined || Boolean(op.options.shadow));
+
+        if (!needsOffscreenIsolation) {
+            this.ctx.save();
+            if (op.options.opacity !== undefined) {
+                this.ctx.globalAlpha *= Math.max(0, Math.min(1, op.options.opacity));
+            }
+            this.applyShadow(op.options.shadow);
+            lottie.render(this.ctx, { x: op.x, y: op.y, width: op.width, height: op.height });
+            this.ctx.restore();
+            return;
+        }
+
+        const targetW = Math.max(1, Math.round(op.width));
+        const targetH = Math.max(1, Math.round(op.height));
+
+        if (!this.lottieOffscreenCanvas || !this.lottieOffscreenCtx) {
+            this.lottieOffscreenCanvas = createCanvas(targetW, targetH);
+            this.lottieOffscreenCtx = this.lottieOffscreenCanvas.getContext(
+                '2d',
+                this.colorSpace ? { colorSpace: this.colorSpace } : undefined
+            );
+        } else if (
+            this.lottieOffscreenCanvas.width !== targetW ||
+            this.lottieOffscreenCanvas.height !== targetH
+        ) {
+            this.lottieOffscreenCanvas.width = targetW;
+            this.lottieOffscreenCanvas.height = targetH;
+        }
+
+        this.lottieOffscreenCtx.clearRect(0, 0, targetW, targetH);
         lottie.render(this.lottieOffscreenCtx, { x: 0, y: 0, width: targetW, height: targetH });
 
         this.ctx.save();
@@ -783,7 +1180,176 @@ export class AnimationRenderer {
             this.ctx.globalAlpha *= Math.max(0, Math.min(1, op.options.opacity));
         }
         this.applyShadow(op.options.shadow);
-        this.ctx.drawImage(this.lottieOffscreenCanvas, op.x, op.y, op.width, op.height);
+        this.drawCanvasSource(this.ctx, this.lottieOffscreenCanvas, op.x, op.y, op.width, op.height);
+        this.ctx.restore();
+    }
+
+    private resolvePatternFill(patternOpts: PatternFillOptions, timeMs: number): CanvasPattern | null {
+        let drawable: unknown = null;
+        if (typeof patternOpts.source === 'string') {
+            const asset = this.assetManager.getCached(patternOpts.source);
+            if (!asset) return null;
+            drawable = this.getAssetDrawableAndDimensions(asset, timeMs).source;
+        } else if (!Buffer.isBuffer(patternOpts.source)) {
+            drawable = patternOpts.source;
+        }
+        if (!drawable) return null;
+
+        const pattern = this.ctx.createPattern(drawable as any, patternOpts.repeat ?? 'repeat');
+        if (!pattern) return null;
+
+        if (patternOpts.transform) {
+            pattern.setTransform(DOMMatrix.fromMatrix(patternOpts.transform as DOMMatrixInit));
+        }
+        return pattern;
+    }
+
+    private renderPattern(op: DrawPatternOperation, timeMs: number): void {
+        const pattern = this.resolvePatternFill(
+            {
+                source: op.source,
+                repeat: op.options.repeat,
+                transform: op.options.transform
+            },
+            timeMs
+        );
+        if (!pattern) return;
+
+        this.ctx.save();
+        if (op.options.opacity !== undefined) {
+            this.ctx.globalAlpha *= Math.max(0, Math.min(1, op.options.opacity));
+        }
+        this.applyShadow(op.options.shadow);
+        this.ctx.fillStyle = pattern;
+        if (op.options.radius !== undefined) {
+            this.drawRoundedRect(op.x, op.y, op.width, op.height, op.options.radius);
+            this.ctx.fill();
+        } else {
+            this.ctx.fillRect(op.x, op.y, op.width, op.height);
+        }
+        this.ctx.restore();
+    }
+
+    private applyClipPath(path: Path2D | string, fillRule?: 'nonzero' | 'evenodd'): void {
+        const pathObj = path instanceof Path2D ? path : new Path2D(path);
+        this.ctx.clip(pathObj, fillRule ?? 'nonzero');
+    }
+
+    private renderPath(op: DrawPathOperation, timeMs: number): void {
+        const pathObj = op.path instanceof Path2D ? op.path : new Path2D(op.path);
+        this.renderPath2DWithOptions(pathObj, op.options, timeMs);
+    }
+
+    private renderCurve(op: DrawCurveOperation, timeMs: number): void {
+        const pathObj = new Path2D();
+        for (const seg of op.segments) {
+            this.appendCurveSegment(pathObj, seg);
+        }
+        this.renderPath2DWithOptions(pathObj, op.options, timeMs);
+    }
+
+    private appendCurveSegment(path: Path2D, seg: CurveSegment): void {
+        switch (seg.type) {
+            case 'moveTo':
+                path.moveTo(seg.x, seg.y);
+                break;
+            case 'lineTo':
+                path.lineTo(seg.x, seg.y);
+                break;
+            case 'bezierCurveTo':
+                path.bezierCurveTo(seg.cp1x, seg.cp1y, seg.cp2x, seg.cp2y, seg.x, seg.y);
+                break;
+            case 'quadraticCurveTo':
+                path.quadraticCurveTo(seg.cpx, seg.cpy, seg.x, seg.y);
+                break;
+            case 'arcTo':
+                path.arcTo(seg.x1, seg.y1, seg.x2, seg.y2, seg.radius);
+                break;
+            case 'ellipse':
+                path.ellipse(
+                    seg.x,
+                    seg.y,
+                    seg.radiusX,
+                    seg.radiusY,
+                    seg.rotation ?? 0,
+                    seg.startAngle ?? 0,
+                    seg.endAngle ?? Math.PI * 2,
+                    seg.anticlockwise ?? false
+                );
+                break;
+            case 'arc':
+                path.arc(
+                    seg.x,
+                    seg.y,
+                    seg.radius,
+                    seg.startAngle,
+                    seg.endAngle,
+                    seg.anticlockwise ?? false
+                );
+                break;
+            case 'rect':
+                path.rect(seg.x, seg.y, seg.width, seg.height);
+                break;
+            case 'roundRect':
+                path.roundRect(seg.x, seg.y, seg.width, seg.height, seg.radius);
+                break;
+            case 'closePath':
+                path.closePath();
+                break;
+        }
+    }
+
+    private renderPath2DWithOptions(pathObj: Path2D, opts: PathDrawOptions, timeMs: number): void {
+        this.ctx.save();
+        if (opts.opacity !== undefined) {
+            this.ctx.globalAlpha *= Math.max(0, Math.min(1, opts.opacity));
+        }
+        this.applyShadow(opts.shadow);
+
+        let fillStyle: string | CanvasGradient | CanvasPattern | null = null;
+        if (opts.pattern) {
+            fillStyle = this.resolvePatternFill(opts.pattern, timeMs);
+        } else if (opts.gradient) {
+            const [left, top, right, bottom] = pathObj.computeTightBounds();
+            const bw = Math.max(1, right - left);
+            const bh = Math.max(1, bottom - top);
+            fillStyle = this.createGradientObject(
+                opts.gradient.type ?? 'linear',
+                left,
+                top,
+                bw,
+                bh,
+                opts.gradient.stops,
+                opts.gradient.angle ?? 0,
+                opts.gradient.centerX,
+                opts.gradient.centerY,
+                opts.gradient.startAngle
+            );
+        } else if (opts.fillColor && opts.fillColor !== 'transparent') {
+            fillStyle = opts.fillColor;
+        }
+
+        if (fillStyle) {
+            this.ctx.fillStyle = fillStyle;
+            this.ctx.fill(pathObj, opts.fillRule ?? 'nonzero');
+        }
+
+        if (opts.strokeColor && (opts.strokeWidth ?? 1) > 0) {
+            if (fillStyle) {
+                this.ctx.shadowBlur = 0;
+                this.ctx.shadowColor = 'transparent';
+            }
+            if (opts.lineCap) this.ctx.lineCap = opts.lineCap;
+            if (opts.lineJoin) this.ctx.lineJoin = opts.lineJoin;
+            if (opts.miterLimit !== undefined) this.ctx.miterLimit = opts.miterLimit;
+            if (opts.lineDash) this.ctx.setLineDash(opts.lineDash);
+            if (opts.lineDashOffset !== undefined) this.ctx.lineDashOffset = opts.lineDashOffset;
+
+            this.ctx.strokeStyle = opts.strokeColor;
+            this.ctx.lineWidth = opts.strokeWidth ?? 1;
+            this.ctx.stroke(pathObj);
+        }
+
         this.ctx.restore();
     }
 
@@ -795,6 +1361,8 @@ export class AnimationRenderer {
         this.applyShadow(opts.shadow);
         if (opts.lineCap) this.ctx.lineCap = opts.lineCap;
         if (opts.lineJoin) this.ctx.lineJoin = opts.lineJoin;
+        if (opts.lineDash) this.ctx.setLineDash(opts.lineDash);
+        if (opts.lineDashOffset !== undefined) this.ctx.lineDashOffset = opts.lineDashOffset;
 
         let minX = op.points[0].x;
         let maxX = op.points[0].x;
@@ -848,13 +1416,16 @@ export class AnimationRenderer {
     }
 
     private createGradientObject(
-        type: 'linear' | 'radial',
+        type: 'linear' | 'radial' | 'conic',
         x: number,
         y: number,
         width: number,
         height: number,
         stops: GradientStop[],
-        angleDeg: number = 0
+        angleDeg: number = 0,
+        centerX?: number,
+        centerY?: number,
+        startAngleRad?: number
     ): CanvasGradient {
         let gradient: CanvasGradient;
         if (type === 'linear') {
@@ -868,9 +1439,14 @@ export class AnimationRenderer {
                 cx + Math.cos(angle) * len,
                 cy + Math.sin(angle) * len
             );
+        } else if (type === 'conic') {
+            const cx = centerX ?? (x + width / 2);
+            const cy = centerY ?? (y + height / 2);
+            const rad = startAngleRad !== undefined ? startAngleRad : (angleDeg * Math.PI) / 180;
+            gradient = this.ctx.createConicGradient(rad, cx, cy);
         } else {
-            const cx = x + width / 2;
-            const cy = y + height / 2;
+            const cx = centerX ?? (x + width / 2);
+            const cy = centerY ?? (y + height / 2);
             const r = Math.max(1, Math.max(width, height) / 2);
             gradient = this.ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
         }
@@ -881,26 +1457,34 @@ export class AnimationRenderer {
         return gradient;
     }
 
-    private renderRect(op: DrawRectOperation): void {
+    private renderRect(op: DrawRectOperation, timeMs: number): void {
         this.ctx.save();
         if (op.opacity !== undefined) {
             this.ctx.globalAlpha *= Math.max(0, Math.min(1, op.opacity));
         }
         this.applyShadow(op.shadow);
 
-        const fillStyle = op.gradient
-            ? this.createGradientObject(
+        let fillStyle: string | CanvasGradient | CanvasPattern | null = null;
+        if (op.pattern) {
+            fillStyle = this.resolvePatternFill(op.pattern, timeMs);
+        } else if (op.gradient) {
+            fillStyle = this.createGradientObject(
                 op.gradient.type ?? 'linear',
                 op.x,
                 op.y,
                 op.width,
                 op.height,
                 op.gradient.stops,
-                op.gradient.angle ?? 0
-            )
-            : op.color;
+                op.gradient.angle ?? 0,
+                op.gradient.centerX,
+                op.gradient.centerY,
+                op.gradient.startAngle
+            );
+        } else if (op.color !== 'transparent') {
+            fillStyle = op.color;
+        }
 
-        if (op.color !== 'transparent' || op.gradient) {
+        if (fillStyle !== null) {
             this.ctx.fillStyle = fillStyle;
             if (op.radius !== undefined) {
                 this.drawRoundedRect(op.x, op.y, op.width, op.height, op.radius);
@@ -915,6 +1499,8 @@ export class AnimationRenderer {
             this.ctx.shadowColor = 'transparent';
             this.ctx.strokeStyle = op.strokeColor;
             this.ctx.lineWidth = op.strokeWidth ?? 1;
+            if (op.lineDash) this.ctx.setLineDash(op.lineDash);
+            if (op.lineDashOffset !== undefined) this.ctx.lineDashOffset = op.lineDashOffset;
             const inset = (op.strokeWidth ?? 1) / 2;
             if (op.radius !== undefined) {
                 this.drawRoundedRect(
@@ -939,19 +1525,67 @@ export class AnimationRenderer {
     }
 
     private renderGlassRect(op: DrawGlassRectOperation): void {
-        if (!this.glassBackdropCanvas || !this.glassBackdropCtx) {
-            this.glassBackdropCanvas = createCanvas(this.canvas.width, this.canvas.height);
-            this.glassBackdropCtx = this.glassBackdropCanvas.getContext('2d');
-        } else if (
-            this.glassBackdropCanvas.width !== this.canvas.width ||
-            this.glassBackdropCanvas.height !== this.canvas.height
-        ) {
-            this.glassBackdropCanvas.width = this.canvas.width;
-            this.glassBackdropCanvas.height = this.canvas.height;
+        if (this.isVectorTarget || this.sourceCanvas === null) {
+            if (op.shadow) {
+                this.ctx.save();
+                this.applyShadow(op.shadow);
+                this.ctx.fillStyle = op.tintColor;
+                this.drawRoundedRect(op.x, op.y, op.width, op.height, op.radius);
+                this.ctx.fill();
+                this.ctx.restore();
+            }
+
+            this.ctx.save();
+            this.drawRoundedRect(op.x, op.y, op.width, op.height, op.radius);
+            this.ctx.clip();
+
+            this.ctx.fillStyle = op.tintColor;
+            this.ctx.fillRect(op.x, op.y, op.width, op.height);
+
+            if (op.highlight) {
+                const sheen = this.ctx.createLinearGradient(op.x, op.y, op.x, op.y + op.height * 0.6);
+                sheen.addColorStop(0, 'rgba(255, 255, 255, 0.09)');
+                sheen.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+                this.ctx.fillStyle = sheen;
+                this.ctx.fillRect(op.x, op.y, op.width, op.height * 0.6);
+            }
+
+            this.ctx.restore();
+
+            if (op.borderWidth > 0) {
+                this.ctx.save();
+                this.ctx.strokeStyle = op.borderColor;
+                this.ctx.lineWidth = op.borderWidth;
+                const inset = op.borderWidth / 2;
+                this.drawRoundedRect(
+                    op.x + inset,
+                    op.y + inset,
+                    Math.max(0, op.width - inset * 2),
+                    Math.max(0, op.height - inset * 2),
+                    op.radius
+                );
+                this.ctx.stroke();
+                this.ctx.restore();
+            }
+            return;
         }
 
-        this.glassBackdropCtx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-        this.glassBackdropCtx.drawImage(this.canvas, 0, 0);
+        if (!this.glassBackdropCanvas || !this.glassBackdropCtx) {
+            this.glassBackdropCanvas = createCanvas(this.targetWidth, this.targetHeight);
+            this.glassBackdropCtx = this.glassBackdropCanvas.getContext(
+                '2d',
+                this.colorSpace ? { colorSpace: this.colorSpace } : undefined
+            );
+        } else if (
+            this.glassBackdropCanvas.width !== this.targetWidth ||
+            this.glassBackdropCanvas.height !== this.targetHeight
+        ) {
+            this.glassBackdropCanvas.width = this.targetWidth;
+            this.glassBackdropCanvas.height = this.targetHeight;
+        }
+
+        this.glassBackdropCtx.clearRect(0, 0, this.targetWidth, this.targetHeight);
+        this.drawCanvasSource(this.glassBackdropCtx, this.sourceCanvas, 0, 0);
 
         if (op.shadow) {
             this.ctx.save();
@@ -969,7 +1603,7 @@ export class AnimationRenderer {
         if (op.blur > 0) {
             this.ctx.filter = `blur(${op.blur}px) saturate(135%)`;
         }
-        this.ctx.drawImage(this.glassBackdropCanvas, 0, 0);
+        this.drawCanvasSource(this.ctx, this.glassBackdropCanvas, 0, 0);
         this.ctx.filter = 'none';
 
         this.ctx.fillStyle = op.tintColor;
@@ -1011,7 +1645,10 @@ export class AnimationRenderer {
             op.width,
             op.height,
             op.stops,
-            op.angle ?? 0
+            op.angle ?? 0,
+            op.centerX,
+            op.centerY,
+            op.startAngle
         );
         if (op.radius !== undefined) {
             this.drawRoundedRect(op.x, op.y, op.width, op.height, op.radius);
@@ -1023,6 +1660,7 @@ export class AnimationRenderer {
     }
 
     private renderCircle(op: DrawCircleOperation): void {
+        this.ctx.save();
         this.ctx.beginPath();
         this.ctx.arc(op.x, op.y, op.radius, 0, Math.PI * 2);
 
@@ -1031,10 +1669,13 @@ export class AnimationRenderer {
             this.ctx.fill();
         }
         if (op.strokeColor) {
+            if (op.lineDash) this.ctx.setLineDash(op.lineDash);
+            if (op.lineDashOffset !== undefined) this.ctx.lineDashOffset = op.lineDashOffset;
             this.ctx.strokeStyle = op.strokeColor;
             this.ctx.lineWidth = op.strokeWidth ?? 2;
             this.ctx.stroke();
         }
+        this.ctx.restore();
     }
 
     private renderLine(op: DrawLineOperation): void {
@@ -1042,6 +1683,8 @@ export class AnimationRenderer {
         this.ctx.strokeStyle = op.color;
         this.ctx.lineWidth = op.lineWidth;
         if (op.lineCap) this.ctx.lineCap = op.lineCap;
+        if (op.lineDash) this.ctx.setLineDash(op.lineDash);
+        if (op.lineDashOffset !== undefined) this.ctx.lineDashOffset = op.lineDashOffset;
         this.ctx.beginPath();
         this.ctx.moveTo(op.x1, op.y1);
         this.ctx.lineTo(op.x2, op.y2);
@@ -1208,6 +1851,12 @@ export class AnimationRenderer {
         this.ctx.save();
         if (op.opacity !== undefined) {
             this.ctx.globalAlpha *= Math.max(0, Math.min(1, op.opacity));
+        }
+        if (op.imageSmoothingEnabled !== undefined) {
+            this.ctx.imageSmoothingEnabled = op.imageSmoothingEnabled;
+        }
+        if (op.imageSmoothingQuality !== undefined) {
+            this.ctx.imageSmoothingQuality = op.imageSmoothingQuality;
         }
 
         if (op.shadow) {
@@ -1447,19 +2096,22 @@ export class AnimationRenderer {
         if (opts.align === 'center') boxX -= badgeWidth / 2;
         else if (opts.align === 'right') boxX -= badgeWidth;
 
-        this.renderRect({
-            type: 'rect',
-            x: boxX,
-            y: op.y,
-            width: badgeWidth,
-            height: badgeHeight,
-            color: opts.bgColor ?? 'rgba(255, 51, 102, 0.16)',
-            gradient: opts.gradient ? { type: 'linear', stops: opts.gradient, angle: 0 } : undefined,
-            radius,
-            strokeColor: opts.borderColor ?? 'rgba(255, 255, 255, 0.14)',
-            strokeWidth: opts.borderWidth ?? 1,
-            shadow: opts.shadow
-        });
+        this.renderRect(
+            {
+                type: 'rect',
+                x: boxX,
+                y: op.y,
+                width: badgeWidth,
+                height: badgeHeight,
+                color: opts.bgColor ?? 'rgba(255, 51, 102, 0.16)',
+                gradient: opts.gradient ? { type: 'linear', stops: opts.gradient, angle: 0 } : undefined,
+                radius,
+                strokeColor: opts.borderColor ?? 'rgba(255, 255, 255, 0.14)',
+                strokeWidth: opts.borderWidth ?? 1,
+                shadow: opts.shadow
+            },
+            timeMs
+        );
 
         this.renderText(
             {
@@ -1483,82 +2135,115 @@ export class AnimationRenderer {
         return `${s}${w} ${size}px ${fam}`;
     }
 
+    private applyTextStyles(op: DrawTextOperation): string {
+        const fontStr = this.buildFontString(op.fontSize, op.fontFamily, op.fontWeight, op.fontStyle);
+        this.ctx.font = fontStr;
+        if (op.letterSpacing !== undefined) {
+            this.ctx.letterSpacing = `${op.letterSpacing}px`;
+        }
+        if (op.wordSpacing !== undefined) {
+            this.ctx.wordSpacing = typeof op.wordSpacing === 'number' ? `${op.wordSpacing}px` : op.wordSpacing;
+        }
+        if (op.fontVariationSettings !== undefined && 'fontVariationSettings' in this.ctx) {
+            this.ctx.fontVariationSettings = op.fontVariationSettings;
+        }
+        if (op.fontFeatureSettings !== undefined && 'fontFeatureSettings' in this.ctx) {
+            this.ctx.fontFeatureSettings = op.fontFeatureSettings;
+        }
+        if (op.direction !== undefined) {
+            this.ctx.direction = op.direction;
+        }
+        if (op.fontVariantCaps !== undefined) {
+            this.ctx.fontVariantCaps = op.fontVariantCaps;
+        }
+        if (op.fontKerning !== undefined) {
+            this.ctx.fontKerning = op.fontKerning;
+        }
+        if (op.fontStretch !== undefined) {
+            this.ctx.fontStretch = op.fontStretch;
+        }
+        if (op.textRendering !== undefined) {
+            this.ctx.textRendering = op.textRendering;
+        }
+        if (op.lang !== undefined) {
+            this.ctx.lang = op.lang;
+        }
+        return fontStr;
+    }
+
     private renderText(op: DrawTextOperation, timeMs: number): void {
         if (!op.text) return;
 
         this.ctx.save();
-        const fontStr = this.buildFontString(op.fontSize, op.fontFamily, op.fontWeight, op.fontStyle);
-        this.ctx.font = fontStr;
-        this.ctx.textBaseline = op.baseline ?? 'alphabetic';
-        if (op.letterSpacing !== undefined) {
-            this.ctx.letterSpacing = `${op.letterSpacing}px`;
-        }
-        this.applyShadow(op.shadow);
+        try {
+            const fontStr = this.applyTextStyles(op);
+            this.ctx.textBaseline = op.baseline ?? 'alphabetic';
+            this.applyShadow(op.shadow);
 
-        const segments = TextSegmenter.segment(op.text);
-        const lines = this.layoutTextLines(segments, op);
+            const segments = TextSegmenter.segment(op.text);
+            const lines = this.layoutTextLines(segments, op);
 
-        let currentY = op.y;
-        const lineHeight = op.fontSize * (op.lineHeight ?? 1.38);
+            let currentY = op.y;
+            const lineHeight = op.fontSize * (op.lineHeight ?? 1.38);
 
-        for (const line of lines) {
-            let startX = op.x;
-            if (op.align === 'center') {
-                startX = op.x - line.totalWidth / 2;
-            } else if (op.align === 'right') {
-                startX = op.x - line.totalWidth;
-            }
-
-            const fillStyle = op.gradient
-                ? this.createGradientObject(
-                    'linear',
-                    startX,
-                    currentY - op.fontSize,
-                    Math.max(1, line.totalWidth),
-                    op.fontSize * 1.2,
-                    op.gradient.stops,
-                    op.gradient.angle ?? 0
-                )
-                : op.color;
-
-            let currentX = startX;
-            for (const item of line.items) {
-                if (item.type === 'text') {
-                    this.ctx.font = fontStr;
-                    if (op.strokeColor && (op.strokeWidth ?? 0) > 0) {
-                        this.ctx.strokeStyle = op.strokeColor;
-                        this.ctx.lineWidth = op.strokeWidth!;
-                        this.ctx.lineJoin = 'round';
-                        this.ctx.strokeText(item.content, currentX, currentY);
-                    }
-                    this.ctx.fillStyle = fillStyle;
-                    this.ctx.fillText(item.content, currentX, currentY);
-                    currentX += item.width;
-                } else if (item.type === 'emoji') {
-                    const emojiSize = op.fontSize;
-                    let emojiY = currentY - emojiSize * 0.82;
-                    if (op.baseline === 'middle') emojiY = currentY - emojiSize / 2;
-                    else if (op.baseline === 'top') emojiY = currentY;
-                    else if (op.baseline === 'bottom') emojiY = currentY - emojiSize;
-
-                    if (item.asset) {
-                        this.drawFittedAsset(item.asset, currentX, emojiY, emojiSize, emojiSize, 'contain', timeMs);
-                    } else if (item.isUnicode) {
-                        // Offline / air-gapped fallback: render crisp native OS Color Emoji glyph
-                        this.ctx.save();
-                        this.ctx.font = `${op.fontSize}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
-                        this.ctx.fillStyle = '#FFFFFF';
-                        this.ctx.fillText(item.rawContent, currentX, currentY);
-                        this.ctx.restore();
-                    }
-                    currentX += item.width;
+            for (const line of lines) {
+                let startX = op.x;
+                if (op.align === 'center') {
+                    startX = op.x - line.totalWidth / 2;
+                } else if (op.align === 'right') {
+                    startX = op.x - line.totalWidth;
                 }
-            }
-            currentY += lineHeight;
-        }
 
-        this.ctx.letterSpacing = '0px';
-        this.ctx.restore();
+                const fillStyle = op.gradient
+                    ? this.createGradientObject(
+                        'linear',
+                        startX,
+                        currentY - op.fontSize,
+                        Math.max(1, line.totalWidth),
+                        op.fontSize * 1.2,
+                        op.gradient.stops,
+                        op.gradient.angle ?? 0
+                    )
+                    : op.color;
+
+                let currentX = startX;
+                for (const item of line.items) {
+                    if (item.type === 'text') {
+                        this.ctx.font = fontStr;
+                        if (op.strokeColor && (op.strokeWidth ?? 0) > 0) {
+                            this.ctx.strokeStyle = op.strokeColor;
+                            this.ctx.lineWidth = op.strokeWidth!;
+                            this.ctx.lineJoin = 'round';
+                            this.ctx.strokeText(item.content, currentX, currentY);
+                        }
+                        this.ctx.fillStyle = fillStyle;
+                        this.ctx.fillText(item.content, currentX, currentY);
+                        currentX += item.width;
+                    } else if (item.type === 'emoji') {
+                        const emojiSize = op.fontSize;
+                        let emojiY = currentY - emojiSize * 0.82;
+                        if (op.baseline === 'middle') emojiY = currentY - emojiSize / 2;
+                        else if (op.baseline === 'top') emojiY = currentY;
+                        else if (op.baseline === 'bottom') emojiY = currentY - emojiSize;
+
+                        if (item.asset) {
+                            this.drawFittedAsset(item.asset, currentX, emojiY, emojiSize, emojiSize, 'contain', timeMs);
+                        } else if (item.isUnicode) {
+                            // Offline / air-gapped fallback: render crisp native OS Color Emoji glyph
+                            this.ctx.save();
+                            this.ctx.font = `${op.fontSize}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+                            this.ctx.fillStyle = '#FFFFFF';
+                            this.ctx.fillText(item.rawContent, currentX, currentY);
+                            this.ctx.restore();
+                        }
+                        currentX += item.width;
+                    }
+                }
+                currentY += lineHeight;
+            }
+        } finally {
+            this.ctx.restore();
+        }
     }
 
     private truncateTextToFit(text: string, maxWidth: number): { text: string; width: number } {
@@ -1589,117 +2274,119 @@ export class AnimationRenderer {
         segments: ReturnType<typeof TextSegmenter.segment>,
         op: DrawTextOperation
     ): LayoutLine[] {
-        this.ctx.font = this.buildFontString(op.fontSize, op.fontFamily, op.fontWeight, op.fontStyle);
-        if (op.letterSpacing !== undefined) {
-            this.ctx.letterSpacing = `${op.letterSpacing}px`;
-        }
+        this.ctx.save();
+        try {
+            this.applyTextStyles(op);
 
-        const maxWidth = op.maxWidth;
-        const emojiWidth = op.fontSize;
-        const lines: LayoutLine[] = [{ items: [], totalWidth: 0 }];
+            const maxWidth = op.maxWidth;
+            const emojiWidth = op.fontSize;
+            const lines: LayoutLine[] = [{ items: [], totalWidth: 0 }];
 
-        const pushItem = (item: LayoutItem) => {
-            const active = lines[lines.length - 1];
-            active.items.push(item);
-            active.totalWidth += item.width;
-        };
+            const pushItem = (item: LayoutItem) => {
+                const active = lines[lines.length - 1];
+                active.items.push(item);
+                active.totalWidth += item.width;
+            };
 
-        for (const seg of segments) {
-            if (seg.type === SegmentType.Text) {
-                const parts = seg.content.split('\n');
-                for (let i = 0; i < parts.length; i++) {
-                    if (i > 0) {
+            for (const seg of segments) {
+                if (seg.type === SegmentType.Text) {
+                    const parts = seg.content.split('\n');
+                    for (let i = 0; i < parts.length; i++) {
+                        if (i > 0) {
+                            lines.push({ items: [], totalWidth: 0 });
+                        }
+                        if (parts[i].length === 0) continue;
+
+                        if (!maxWidth) {
+                            const w = this.ctx.measureText(parts[i]).width;
+                            pushItem({ type: 'text', content: parts[i], width: w });
+                        } else if (op.maxLines === 1 && op.ellipsis !== false) {
+                            const remaining = Math.max(0, maxWidth - lines[lines.length - 1].totalWidth);
+                            const truncated = this.truncateTextToFit(parts[i], remaining);
+                            if (truncated.text) {
+                                pushItem({ type: 'text', content: truncated.text, width: truncated.width });
+                            }
+                        } else {
+                            const words = parts[i].split(/(\s+)/);
+                            for (const word of words) {
+                                if (word.length === 0) continue;
+                                const wordWidth = this.ctx.measureText(word).width;
+                                const active = lines[lines.length - 1];
+
+                                if (active.totalWidth + wordWidth > maxWidth && active.totalWidth > 0) {
+                                    lines.push({ items: [], totalWidth: 0 });
+                                }
+
+                                const targetLine = lines[lines.length - 1];
+                                if (word.trim().length === 0 && targetLine.totalWidth === 0) {
+                                    continue;
+                                }
+
+                                if (wordWidth > maxWidth && op.ellipsis !== false) {
+                                    const fit = this.truncateTextToFit(word, maxWidth);
+                                    pushItem({ type: 'text', content: fit.text, width: fit.width });
+                                } else {
+                                    pushItem({ type: 'text', content: word, width: wordWidth });
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let url: string | null = null;
+                    if (seg.type === SegmentType.UnicodeEmoji) {
+                        url = EmojiFetcher.getTwemojiUrl(seg.content);
+                    } else if (seg.type === SegmentType.CustomEmoji && seg.id) {
+                        url = EmojiFetcher.getDiscordEmojiUrl(seg.id, seg.animated);
+                    }
+
+                    const asset = url ? this.assetManager.getCached(url) ?? null : null;
+                    const active = lines[lines.length - 1];
+
+                    if (maxWidth && active.totalWidth + emojiWidth > maxWidth && active.totalWidth > 0) {
+                        if (op.maxLines === 1 && op.ellipsis !== false) {
+                            break;
+                        }
                         lines.push({ items: [], totalWidth: 0 });
                     }
-                    if (parts[i].length === 0) continue;
 
-                    if (!maxWidth) {
-                        const w = this.ctx.measureText(parts[i]).width;
-                        pushItem({ type: 'text', content: parts[i], width: w });
-                    } else if (op.maxLines === 1 && op.ellipsis !== false) {
-                        const remaining = Math.max(0, maxWidth - lines[lines.length - 1].totalWidth);
-                        const truncated = this.truncateTextToFit(parts[i], remaining);
-                        if (truncated.text) {
-                            pushItem({ type: 'text', content: truncated.text, width: truncated.width });
-                        }
-                    } else {
-                        const words = parts[i].split(/(\s+)/);
-                        for (const word of words) {
-                            if (word.length === 0) continue;
-                            const wordWidth = this.ctx.measureText(word).width;
-                            const active = lines[lines.length - 1];
+                    pushItem({
+                        type: 'emoji',
+                        asset,
+                        rawContent: seg.content,
+                        isUnicode: seg.type === SegmentType.UnicodeEmoji,
+                        width: emojiWidth
+                    });
+                }
+            }
 
-                            if (active.totalWidth + wordWidth > maxWidth && active.totalWidth > 0) {
-                                lines.push({ items: [], totalWidth: 0 });
-                            }
-
-                            const targetLine = lines[lines.length - 1];
-                            if (word.trim().length === 0 && targetLine.totalWidth === 0) {
-                                continue;
-                            }
-
-                            if (wordWidth > maxWidth && op.ellipsis !== false) {
-                                const fit = this.truncateTextToFit(word, maxWidth);
-                                pushItem({ type: 'text', content: fit.text, width: fit.width });
-                            } else {
-                                pushItem({ type: 'text', content: word, width: wordWidth });
-                            }
+            if (op.maxLines !== undefined && lines.length > op.maxLines) {
+                lines.length = op.maxLines;
+                if (op.ellipsis !== false && lines.length > 0) {
+                    const lastLine = lines[lines.length - 1];
+                    const ellipsisText = '...';
+                    const ellipsisW = this.ctx.measureText(ellipsisText).width;
+                    while (
+                        maxWidth &&
+                        lastLine.items.length > 0 &&
+                        lastLine.totalWidth + ellipsisW > maxWidth
+                    ) {
+                        const popped = lastLine.items.pop()!;
+                        lastLine.totalWidth -= popped.width;
+                        if (popped.type === 'text' && maxWidth - lastLine.totalWidth > ellipsisW) {
+                            const fit = this.truncateTextToFit(popped.content, maxWidth - lastLine.totalWidth);
+                            lastLine.items.push({ type: 'text', content: fit.text, width: fit.width });
+                            lastLine.totalWidth += fit.width;
+                            return lines;
                         }
                     }
+                    lastLine.items.push({ type: 'text', content: ellipsisText, width: ellipsisW });
+                    lastLine.totalWidth += ellipsisW;
                 }
-            } else {
-                let url: string | null = null;
-                if (seg.type === SegmentType.UnicodeEmoji) {
-                    url = EmojiFetcher.getTwemojiUrl(seg.content);
-                } else if (seg.type === SegmentType.CustomEmoji && seg.id) {
-                    url = EmojiFetcher.getDiscordEmojiUrl(seg.id, seg.animated);
-                }
-
-                const asset = url ? this.assetManager.getCached(url) ?? null : null;
-                const active = lines[lines.length - 1];
-
-                if (maxWidth && active.totalWidth + emojiWidth > maxWidth && active.totalWidth > 0) {
-                    if (op.maxLines === 1 && op.ellipsis !== false) {
-                        break;
-                    }
-                    lines.push({ items: [], totalWidth: 0 });
-                }
-
-                pushItem({
-                    type: 'emoji',
-                    asset,
-                    rawContent: seg.content,
-                    isUnicode: seg.type === SegmentType.UnicodeEmoji,
-                    width: emojiWidth
-                });
             }
-        }
 
-        if (op.maxLines !== undefined && lines.length > op.maxLines) {
-            lines.length = op.maxLines;
-            if (op.ellipsis !== false && lines.length > 0) {
-                const lastLine = lines[lines.length - 1];
-                const ellipsisText = '...';
-                const ellipsisW = this.ctx.measureText(ellipsisText).width;
-                while (
-                    maxWidth &&
-                    lastLine.items.length > 0 &&
-                    lastLine.totalWidth + ellipsisW > maxWidth
-                ) {
-                    const popped = lastLine.items.pop()!;
-                    lastLine.totalWidth -= popped.width;
-                    if (popped.type === 'text' && maxWidth - lastLine.totalWidth > ellipsisW) {
-                        const fit = this.truncateTextToFit(popped.content, maxWidth - lastLine.totalWidth);
-                        lastLine.items.push({ type: 'text', content: fit.text, width: fit.width });
-                        lastLine.totalWidth += fit.width;
-                        return lines;
-                    }
-                }
-                lastLine.items.push({ type: 'text', content: ellipsisText, width: ellipsisW });
-                lastLine.totalWidth += ellipsisW;
-            }
+            return lines;
+        } finally {
+            this.ctx.restore();
         }
-
-        return lines;
     }
 }

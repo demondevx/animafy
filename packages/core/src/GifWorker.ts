@@ -1,5 +1,5 @@
 import { parentPort } from 'worker_threads';
-import { GifDisposal, GifEncoder } from '@napi-rs/canvas';
+import { GifDisposal, GifEncoder, clearAllCache } from '@napi-rs/canvas';
 import { WebpMuxer } from './WebpMuxer.js';
 
 if (!parentPort) {
@@ -19,6 +19,7 @@ class SmartGifSession {
     private readonly encoder: GifEncoder;
     private prevPixels: Uint8Array | null = null;
     private pending: PendingGifFrame | null = null;
+    private disposed = false;
 
     constructor(
         private readonly canvasWidth: number,
@@ -122,6 +123,14 @@ class SmartGifSession {
         this.prevPixels = null;
         return this.encoder.finish();
     }
+
+    public dispose(): void {
+        if (this.disposed) return;
+        this.disposed = true;
+        this.prevPixels = null;
+        this.pending = null;
+        this.encoder.dispose();
+    }
 }
 
 let activeFormat: 'webp' | 'gif' = 'webp';
@@ -131,6 +140,11 @@ let webpSession: WebpMuxer | null = null;
 parentPort.on('message', (msg) => {
     try {
         if (msg.type === 'init') {
+            // Release any leftover encoder state if a prior pooled job aborted mid-render
+            gifSession?.dispose();
+            gifSession = null;
+            webpSession = null;
+
             const { jobId, width, height, format = 'gif', quality, repeat = 0 } = msg;
             activeFormat = format;
             if (format === 'webp') {
@@ -138,10 +152,8 @@ parentPort.on('message', (msg) => {
                     quality: quality ?? 92,
                     repeat
                 });
-                gifSession = null;
             } else {
                 gifSession = new SmartGifSession(width, height, quality ?? 3, repeat);
-                webpSession = null;
             }
             parentPort!.postMessage({ type: 'ready', jobId });
         } else if (msg.type === 'addFrame') {
@@ -173,10 +185,18 @@ parentPort.on('message', (msg) => {
                 { type: 'done', jobId, buffer: outCopy.buffer },
                 [outCopy.buffer]
             );
+            clearAllCache();
+        } else if (msg.type === 'dispose') {
+            gifSession?.dispose();
+            gifSession = null;
+            webpSession = null;
+            clearAllCache();
         }
     } catch (err: any) {
+        gifSession?.dispose();
         gifSession = null;
         webpSession = null;
-        parentPort!.postMessage({ type: 'error', jobId: msg.jobId, error: err.message });
+        clearAllCache();
+        parentPort!.postMessage({ type: 'error', jobId: msg?.jobId, error: err?.message ?? String(err) });
     }
 });
